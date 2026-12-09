@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   positional arguments, `--text-file`, or piped stdin; documents come from positional arguments
   or a JSON/JSONL `--doc-file`; `--json` prints one object for pipelines, and `--out` writes the
   same payload to a file while stdout keeps the human summary.
+- **cliver-core: DashScope native text rerank** — `DashScopeProvider.rerank` speaks Bailian's
+  native `/services/rerank/text-rerank/text-rerank` wire (nested `input.query` /
+  `input.documents`, `parameters.top_n`, `output.results`) instead of the generic flat `/rerank`
+  body, so `provider: "dashscope"` with `gte-rerank-v2` works. `presets.dashscope_rerank()` pins
+  the path and workspace-host composition.
 
 ## [0.3.2] - 2026-11-22
 

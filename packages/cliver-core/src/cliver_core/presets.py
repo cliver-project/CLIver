@@ -502,6 +502,34 @@ def dashscope_video(
     )
 
 
+def dashscope_rerank(
+    *,
+    api_key: str | None = None,
+    model: str = "gte-rerank-v2",
+    base_url: str = "",
+    workspace_id: str = "",
+    region: str = "cn-beijing",
+    path: str | None = "/services/rerank/text-rerank/text-rerank",
+    **params: Any,
+) -> ModelBinding:
+    """DashScope native text rerank — the nested ``input``/``parameters`` wire.
+
+    ``path=None`` defers to the provider's brand map.  ``gte-rerank-v2`` is
+    the default model; ``top_k`` rides ``parameters.top_n``.  ``workspace_id``
+    composes the workspace-dedicated Bailian host; an explicit ``base_url``
+    wins over both.
+    """
+    return ModelBinding.rerank(
+        model=model,
+        api_key=_api_key(api_key, "dashscope"),
+        base_url=base_url or _bailian_host(workspace_id, region, "api/v1"),
+        protocol="openai",
+        provider_name="dashscope",
+        path=path,
+        **params,
+    )
+
+
 def bailian_system_one(
     *,
     workspace_id: str = "",

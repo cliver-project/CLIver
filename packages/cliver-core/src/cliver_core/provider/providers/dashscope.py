@@ -25,8 +25,9 @@ import base64
 import time
 from typing import Any
 
-from cliver_core.errors import ProviderError
+from cliver_core.errors import CapabilityNotSupported, ProviderError
 from cliver_core.media import MediaContent, get_file_extension
+from cliver_core.provider import RerankItem
 from cliver_core.provider.media_shapes import (
     DASHSCOPE_IMAGE_BACKGROUND,
     DASHSCOPE_IMAGE_T2I,
@@ -50,6 +51,10 @@ class DashScopeProvider(OpenAIProvider):
     request options but never the body: ``poll_interval`` (seconds between
     task reads, default 3) and ``poll_timeout`` (seconds to wait for a
     terminal task, default 600; ``None`` waits without a deadline).
+
+    Rerank uses the native synchronous text-rerank wire — nested
+    ``input.query`` / ``input.documents`` with ``parameters.top_n`` — not
+    the generic flat ``/rerank`` body.
     """
 
     brand = "dashscope"
@@ -58,6 +63,7 @@ class DashScopeProvider(OpenAIProvider):
     _media_gen_urls: dict[str, str] = {
         "image": "/services/aigc/text2image/image-synthesis",
         "video": "/services/aigc/video-generation/video-synthesis",
+        "rerank": "/services/rerank/text-rerank/text-rerank",
     }
     _standard_media_fallback = False
 
@@ -262,6 +268,57 @@ class DashScopeProvider(OpenAIProvider):
         if not response.is_success:
             raise ProviderError(f"dashscope upload failed: HTTP {response.status_code} {response.text[:200]}")
         return f"oss://{key}"
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        *,
+        model: str,
+        top_k: int | None = None,
+        **options: Any,
+    ) -> list[RerankItem]:
+        """Score *documents* with DashScope's native text-rerank wire.
+
+        The native endpoint nests the inputs — ``input.query`` /
+        ``input.documents`` — and takes ``parameters.top_n`` plus
+        ``parameters.return_documents``; the flat ``query`` / ``documents``
+        body used by the generic ``/rerank`` convention is rejected.  Results
+        arrive under ``output.results`` with ``document.text`` echoes.
+        """
+        path = self.media_path("rerank", options.pop("path", None))
+        if path is None:
+            raise CapabilityNotSupported(
+                "dashscope does not support rerank — add a 'rerank' entry to _media_gen_urls "
+                "on the provider class or pass path=..."
+            )
+        parameters: dict[str, Any] = {"return_documents": True, **options}
+        if top_k is not None:
+            parameters["top_n"] = top_k
+        body = {
+            "model": model,
+            "input": {"query": query, "documents": documents},
+            "parameters": parameters,
+        }
+        data = await self._post_json_endpoint(path, body, label="rerank")
+
+        output = data.get("output")
+        raw = output.get("results") if isinstance(output, dict) else None
+        items: list[RerankItem] = []
+        for i, item in enumerate(raw or []):
+            if not isinstance(item, dict):
+                continue
+            index = item.get("index", i)
+            document = item.get("document")
+            if isinstance(document, dict):
+                document = document.get("text")
+            if not isinstance(document, str) and isinstance(index, int) and 0 <= index < len(documents):
+                document = documents[index]
+            score = item.get("relevance_score", item.get("score", 0.0))
+            items.append(RerankItem(index=index, relevance_score=float(score or 0.0), document=document))
+        if top_k is not None:
+            items = items[:top_k]
+        return items
 
     async def _upload_policy(self, model: str) -> dict[str, Any]:
         """One policy read — the ``data`` object of ``GET /uploads``."""

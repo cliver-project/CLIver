@@ -29,6 +29,7 @@ explicitly.
 | `dashscope_image()` | Image | OpenAI |
 | `dashscope_background()` | Image (reference) | OpenAI |
 | `dashscope_video()` | Video | OpenAI |
+| `dashscope_rerank()` | Rerank | OpenAI (native wire) |
 | `minimax_image()` | Image | Anthropic leaf |
 | `minimax_tts()` | Text-to-speech | Anthropic leaf |
 | `minimax_asr()` | Speech-to-text | Anthropic leaf |
@@ -54,6 +55,13 @@ Media presets pin their endpoint path explicitly on the binding (`minimax_image`
 or supply another path to override. Media presets also pin their reference-media wire shape —
 see [Reference Media](../../core-concepts/media/#reference-media).
 
+`dashscope_rerank()` pins the native Bailian rerank endpoint,
+`/services/rerank/text-rerank/text-rerank`. That wire is not the generic flat `/rerank` shape:
+the inputs are nested under `input.query` / `input.documents`, the cap is `parameters.top_n`,
+and results arrive under `output.results`. The DashScope provider class handles that wire, so a
+binding or JSON config with `provider: "dashscope"` and a `gte-rerank-v2` model works without a
+custom `path`.
+
 ### Bailian Workspace Hosts
 
 Alibaba Bailian API keys belong to a business workspace. A workspace-scoped key can call that
@@ -68,6 +76,7 @@ from cliver_core import presets
 llm = presets.qwen(workspace_id="ws-...")          # …maas.aliyuncs.com/compatible-mode/v1
 image = presets.qwen_image(workspace_id="ws-...")  # …maas.aliyuncs.com/api/v1
 video = presets.dashscope_video(workspace_id="ws-...")
+rerank = presets.dashscope_rerank(workspace_id="ws-...")
 
 # Shared DashScope host (no workspace)
 llm = presets.qwen()
