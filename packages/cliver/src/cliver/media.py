@@ -57,6 +57,8 @@ _PURPOSES = {
     "audio": ("tts", "audio"),
     "tts": ("tts", "audio"),
     "asr": ("asr",),
+    "embed": ("embed",),
+    "rerank": ("rerank",),
 }
 
 

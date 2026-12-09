@@ -37,8 +37,8 @@ Piped stdin works as the prompt:
 git diff | uv run cliver --yes "Review this diff for correctness problems."
 ```
 
-The first positional word is a subcommand only when it is exactly `image`,
-`video`, `audio`, `tts`, or `asr`. Anything else is a chat prompt — including a single quoted
+The first positional word is a subcommand only when it is exactly `image`, `video`, `audio`,
+`tts`, `asr`, `embed`, or `rerank`. Anything else is a chat prompt — including a single quoted
 prompt such as `cliver "image classification is hard"`. For a chat prompt whose first word is
 a command name, prefix it with `chat`:
 
@@ -85,6 +85,36 @@ Add the purpose under `models` in `{config_dir}/config.json` (or the project fil
 A missing purpose is one error line naming the config file, never a traceback. One-shot media
 commands run the primary configured binding; other model parameters (`size`, `voice`,
 `response_format`, …) belong in that entry's `params`.
+
+### Embedding and reranking
+
+`embed` and `rerank` read `models.embed` / `models.rerank` from the JSON configuration and, like
+the media commands, need no chat model:
+
+```bash
+uv run cliver embed "hello" "巴黎是法国的首都。" --json | python -m json.tool
+printf 'first\nsecond\n' | uv run cliver embed --json
+uv run cliver rerank "法国的首都是哪里？" "巴黎是法国的首都。" "柏林是德国的首都。" --top-k 2
+```
+
+`embed` takes texts from positional arguments, `--text-file` (one text per line), or piped
+stdin. `rerank` takes the query as its first argument and documents from the remaining arguments
+or `--doc-file`, which accepts a JSON array of strings or JSONL with one JSON string per line.
+`--json` prints exactly one JSON object on stdout; `--out FILE` writes the same object to a file
+while stdout keeps the human summary. A missing purpose is the same one-line error naming the
+config file.
+
+```json
+{
+  "models": {
+    "embed": [{"model": "bge-m3", "base_url": "http://localhost:9999/v1", "api_key": "local"}],
+    "rerank": [{"model": "bge-reranker-v2-m3", "base_url": "http://localhost:9999/v1", "api_key": "local"}]
+  }
+}
+```
+
+Alibaba Bailian rerank uses its native wire; set `provider: "dashscope"` and a `gte-rerank-v2`
+model — no `path` is needed, and the nested `input`/`parameters` body is handled by the provider.
 
 ### Interactive REPL
 

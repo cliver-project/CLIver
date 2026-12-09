@@ -92,6 +92,10 @@ logo for this project" can produce media without a subcommand. Generation tools 
 approval (use `--yes` in non-interactive runs); transcription is safe. Files are saved in the
 working directory with the same naming, and the tool result is the saved path.
 
+Embedding and reranking work the same way: with `embed` / `rerank` under `models`, run
+`cliver embed "hello" --json` or `cliver rerank "query" "doc" --top-k 1` without a chat model;
+texts and documents also come from stdin or `--text-file` / `--doc-file`.
+
 ## Built-in Capabilities
 
 - **Model-agnostic** — OpenAI and Anthropic protocols, live-verified presets, any compatible

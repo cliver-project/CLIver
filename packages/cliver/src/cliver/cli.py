@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import math
 import os
 import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from cliver_core import ModelBinding, ModelBindings, ProviderError
+from cliver_core.capabilities import embed, rerank
+from cliver_core.provider import EmbeddingsResult, RerankItem
 
 from cliver import media
 from cliver.app import (
@@ -25,6 +29,9 @@ from cliver.config import CLIConfig, MCPSelection, create_mcp_client, load_confi
 from cliver.repl import run_repl
 
 __all__ = ["build_parser", "main"]
+
+#: One-shot commands that call a standalone capability and need no chat model.
+UTILITY_COMMANDS = ("embed", "rerank")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,10 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
             '  cliver video "..."   generate a video into the current directory\n'
             '  cliver audio "..."   synthesize speech (alias: tts)\n'
             "  cliver asr FILE      transcribe an audio file or URL\n"
+            "  cliver embed TEXT... embed texts from arguments, --text-file, or stdin\n"
+            "  cliver rerank QUERY DOC... rank documents against a query\n"
             '  cliver chat "..."    force a chat prompt that starts with a command word\n'
             "\n"
-            "media models come from the JSON configuration (models.image, models.video,\n"
-            "models.tts / models.audio, models.asr); no chat model is needed for them.\n"
+            "media and embed/rerank models come from the JSON configuration (models.image,\n"
+            "models.video, models.tts / models.audio, models.asr, models.embed, models.rerank);\n"
+            "no chat model is needed for them.\n"
             "\n"
             "environment:\n"
             "  CLIVER_MODEL      chat model (with --model)\n"
@@ -61,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "prompt",
         nargs="*",
-        help="prompt to run, or a media command (image, video, audio, tts, asr); "
+        help="prompt to run, or a command (image, video, audio, tts, asr, embed, rerank); "
         "reads stdin when piped and starts the REPL when omitted",
     )
     parser.add_argument("-m", "--model", help="chat model (default: CLIVER_MODEL)")
@@ -73,8 +83,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="wire protocol (default: CLIVER_PROTOCOL or openai)",
     )
     parser.add_argument("--skill", help="run this skill with the prompt")
-    parser.add_argument("--out", help="directory for generated media (default: current directory)")
+    parser.add_argument(
+        "--out",
+        help="directory for generated media, or JSON output file for embed/rerank (default: current directory)",
+    )
     parser.add_argument("--language", help="language hint for asr (e.g. zh, en)")
+    parser.add_argument("--text-file", help="embed: read texts from a file, one text per line")
+    parser.add_argument("--doc-file", help="rerank: read documents from a JSON array or JSONL file")
+    parser.add_argument("--top-k", type=int, help="rerank: keep only the top K documents")
+    parser.add_argument("--json", action="store_true", help="embed/rerank: print one JSON object")
     parser.add_argument("--cwd", help="working directory and project skill root")
     parser.add_argument(
         "--config",
@@ -99,25 +116,32 @@ def main(argv: list[str] | None = None) -> int:
     words = list(args.prompt)
     first = words[0].lower() if words else ""
     media_command = first if first in media.MEDIA_COMMANDS else None
-    if media_command is not None or first == "chat":
-        # A media command carries its prompt; "chat" is the escape hatch for
-        # chat prompts that start with a command word.
+    utility_command = first if first in UTILITY_COMMANDS else None
+    if media_command is not None or utility_command is not None or first == "chat":
+        # A command carries its input; "chat" is the escape hatch for chat
+        # prompts that start with a command word.
         words = words[1:]
-    prompt = " ".join(words).strip()
-    if not prompt and not sys.stdin.isatty():
-        prompt = sys.stdin.read().strip()
-    if media_command is not None:
-        if not prompt:
-            parser.error(
-                "asr needs an audio file or URL" if media_command == "asr" else f"{media_command} needs a prompt"
-            )
-        if args.skill:
-            parser.error("--skill does not apply to media commands")
-    interactive = media_command is None and not prompt and sys.stdin.isatty() and sys.stdout.isatty()
-    if not prompt and not interactive:
-        parser.error("a prompt is required (or pipe one on stdin)")
-    if not prompt and args.skill:
-        parser.error("--skill requires a prompt")
+
+    prompt = ""
+    interactive = False
+    if utility_command is None:
+        prompt = " ".join(words).strip()
+        if not prompt and not sys.stdin.isatty():
+            prompt = sys.stdin.read().strip()
+        if media_command is not None:
+            if not prompt:
+                parser.error(
+                    "asr needs an audio file or URL" if media_command == "asr" else f"{media_command} needs a prompt"
+                )
+            if args.skill:
+                parser.error("--skill does not apply to media commands")
+        interactive = media_command is None and not prompt and sys.stdin.isatty() and sys.stdout.isatty()
+        if not prompt and not interactive:
+            parser.error("a prompt is required (or pipe one on stdin)")
+        if not prompt and args.skill:
+            parser.error("--skill requires a prompt")
+    elif args.skill:
+        parser.error(f"--skill does not apply to {utility_command}")
 
     # Configuration problems are user errors, not crashes: report them as a
     # one-line CLI error (exit 2) instead of a traceback.
@@ -126,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
             os.chdir(Path(args.cwd).expanduser())
 
         config = load_config(config_path=args.config, cwd=Path.cwd())
+        if utility_command is not None:
+            _, binding = media.binding_for(config, utility_command)
+            build = getattr(binding, "build_provider", None)
+            if build is not None:
+                build()
+            return _run_utility_command(parser, utility_command, binding, words, args)
         if media_command is not None:
             _, binding = media.binding_for(config, media_command)
             build = getattr(binding, "build_provider", None)
@@ -224,6 +254,197 @@ def _run_media_command(parser, command: str, prompt: str, binding, out: str | No
     for path in saved:
         print(media.display_path(path))
     return 0
+
+
+def _run_utility_command(parser, command: str, binding, words: list[str], args) -> int:
+    """Run embed/rerank from the configured binding, without building an agent."""
+    if command == "embed":
+        texts = _embed_texts(parser, words, args.text_file)
+        return _run_embed(parser, binding, texts, as_json=args.json, out=args.out)
+    query, documents = _rerank_inputs(parser, words, args.doc_file, args.top_k)
+    return _run_rerank(parser, binding, query, documents, top_k=args.top_k, as_json=args.json, out=args.out)
+
+
+def _embed_texts(parser, positional: list[str], text_file: str | None) -> list[str]:
+    """Positional texts, then --text-file lines, then piped stdin lines."""
+    texts = list(positional)
+    if text_file:
+        texts.extend(_read_lines(parser, "--text-file", text_file))
+    if not positional and not sys.stdin.isatty():
+        texts.extend(_lines(sys.stdin.read()))
+    if not texts:
+        parser.error("embed needs at least one text (positional, --text-file, or stdin)")
+    return texts
+
+
+def _read_lines(parser, flag: str, path: str) -> list[str]:
+    try:
+        return _lines(Path(path).expanduser().read_text(encoding="utf-8"))
+    except OSError as exc:
+        parser.error(f"cannot read {flag} {path}: {exc}")
+
+
+def _lines(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _rerank_inputs(parser, words: list[str], doc_file: str | None, top_k: int | None) -> tuple[str, list[str]]:
+    if not words:
+        parser.error("rerank needs a query")
+    query = words[0]
+    documents = list(words[1:])
+    if doc_file:
+        documents.extend(_read_documents(parser, doc_file))
+    if top_k is not None and top_k <= 0:
+        parser.error("--top-k must be a positive integer")
+    if not documents:
+        parser.error("rerank needs at least one document (positional or --doc-file)")
+    return query, documents
+
+
+def _read_documents(parser, path: str) -> list[str]:
+    """A JSON array of strings, or JSONL with one JSON string per line."""
+    try:
+        raw = Path(path).expanduser().read_text(encoding="utf-8")
+    except OSError as exc:
+        parser.error(f"cannot read --doc-file {path}: {exc}")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, list):
+        if not all(isinstance(item, str) for item in data):
+            parser.error("--doc-file JSON array must contain only strings")
+        return data
+    documents: list[str] = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError as exc:
+            parser.error(f"--doc-file is neither a JSON array nor JSONL strings: {exc}")
+        if not isinstance(value, str):
+            parser.error("--doc-file JSONL lines must be strings")
+        documents.append(value)
+    return documents
+
+
+def _run_embed(parser, binding, texts: list[str], *, as_json: bool, out: str | None) -> int:
+    try:
+        result = asyncio.run(embed(texts=texts, binding=binding))
+    except ProviderError as exc:
+        print(f"{parser.prog}: error: {exc}", file=sys.stderr)
+        hint = _endpoint_hint(binding)
+        if hint:
+            print(f"{parser.prog}: endpoint: {hint}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(f"{parser.prog}: interrupted", file=sys.stderr)
+        return 130
+    return _emit(parser, _embed_payload(result), _embed_lines(result), as_json=as_json, out=out)
+
+
+def _run_rerank(
+    parser,
+    binding,
+    query: str,
+    documents: list[str],
+    *,
+    top_k: int | None,
+    as_json: bool,
+    out: str | None,
+) -> int:
+    try:
+        items = asyncio.run(rerank(query=query, documents=documents, binding=binding, top_k=top_k))
+    except ProviderError as exc:
+        print(f"{parser.prog}: error: {exc}", file=sys.stderr)
+        hint = _endpoint_hint(binding)
+        if hint:
+            print(f"{parser.prog}: endpoint: {hint}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(f"{parser.prog}: interrupted", file=sys.stderr)
+        return 130
+    payload = _rerank_payload(binding, items, documents)
+    return _emit(parser, payload, _rerank_lines(binding, items, documents, top_k), as_json=as_json, out=out)
+
+
+def _emit(parser, payload: dict, lines: list[str], *, as_json: bool, out: str | None) -> int:
+    """Write the optional JSON file, then the JSON or human summary."""
+    if out:
+        path = Path(out).expanduser()
+        try:
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            print(f"{parser.prog}: error: cannot write {path}: {exc}", file=sys.stderr)
+            return 1
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        for line in lines:
+            print(line)
+    return 0
+
+
+def _embed_payload(result: EmbeddingsResult) -> dict:
+    usage = result.usage.model_dump() if result.usage is not None else None
+    return {
+        "model": result.model,
+        "dim": len(result.vectors[0]) if result.vectors else 0,
+        "vectors": result.vectors,
+        "usage": usage,
+    }
+
+
+def _embed_lines(result: EmbeddingsResult) -> list[str]:
+    dim = len(result.vectors[0]) if result.vectors else 0
+    lines = [f"model={result.model}  vectors={len(result.vectors)}  dim={dim}"]
+    for index, vector in enumerate(result.vectors):
+        norm = math.sqrt(sum(value * value for value in vector))
+        first = ", ".join(f"{value:.5g}" for value in vector[:5])
+        lines.append(f"[{index}] |v|={norm:.6f}  first5=[{first}]")
+    return lines
+
+
+def _rerank_payload(binding, items: list[RerankItem], documents: list[str]) -> dict:
+    return {
+        "model": binding.model,
+        "items": [
+            {
+                "index": item.index,
+                "score": item.relevance_score,
+                "document": _item_document(item, documents),
+            }
+            for item in items
+        ],
+    }
+
+
+def _rerank_lines(binding, items: list[RerankItem], documents: list[str], top_k: int | None) -> list[str]:
+    label = "all" if top_k is None else str(top_k)
+    lines = [f"model={binding.model}  documents={len(documents)}  top_k={label}"]
+    for item in items:
+        document = _one_line(_item_document(item, documents))
+        lines.append(f"#{item.index}  score={item.relevance_score:.6f}  {document}")
+    return lines
+
+
+def _item_document(item: RerankItem, documents: list[str]) -> str:
+    if item.document is not None:
+        return item.document
+    if 0 <= item.index < len(documents):
+        return documents[item.index]
+    return ""
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    """Escape newlines/control characters and truncate for a one-line summary."""
+    escaped = text.replace("\\", "\\\\").replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+    escaped = "".join(ch if ch.isprintable() else f"\\x{ord(ch):02x}" for ch in escaped)
+    if len(escaped) > limit:
+        escaped = escaped[: limit - 1] + "…"
+    return escaped
 
 
 _MEDIA_PURPOSES = ("embed", "rerank", "image", "audio", "video", "tts", "asr")

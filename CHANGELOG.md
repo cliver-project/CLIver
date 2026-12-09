@@ -5,6 +5,16 @@ All notable changes to CLIver will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`cliver embed` and `cliver rerank`** — first-class one-shot commands for the configured
+  `models.embed` / `models.rerank` purposes. Both run without a chat model: texts come from
+  positional arguments, `--text-file`, or piped stdin; documents come from positional arguments
+  or a JSON/JSONL `--doc-file`; `--json` prints one object for pipelines, and `--out` writes the
+  same payload to a file while stdout keeps the human summary.
+
 ## [0.3.2] - 2026-11-22
 
 ### Added
