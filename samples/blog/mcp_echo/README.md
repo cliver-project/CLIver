@@ -6,7 +6,7 @@ the same agent loop as builtin and custom tools.
 ## Install and run
 
 ```bash
-pip install cliver-core==0.3.2
+pip install cliver-core==0.3.3
 export DEEPSEEK_API_KEY=...
 python mcp_echo.py
 ```

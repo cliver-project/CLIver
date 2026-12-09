@@ -7,7 +7,7 @@ finishes or raises.
 ## Install and run
 
 ```bash
-pip install cliver-core==0.3.2
+pip install cliver-core==0.3.3
 export DEEPSEEK_API_KEY=...   # variable name only; never commit a value
 python stream_demo.py
 ```

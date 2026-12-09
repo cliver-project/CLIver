@@ -78,7 +78,7 @@ Before an `rc` tag, all of the following must be true:
 The workflow also accepts a manual run for backfilling a package from a tag that is already
 published. Run **Release** from the Actions tab (or `gh workflow run`) with:
 
-- `tag`: the existing tag, for example `v0.3.2`
+- `tag`: the existing tag, for example `v0.3.3`
 - `package`: `cliver`, `cliver-core`, or `all`
 
 The workflow checks out that tag, runs the tests, verifies the tag against both package

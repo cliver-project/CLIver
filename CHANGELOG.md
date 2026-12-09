@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-09
+
 ### Added
 
 - **`cliver embed` and `cliver rerank`** — first-class one-shot commands for the configured
@@ -19,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input.documents`, `parameters.top_n`, `output.results`) instead of the generic flat `/rerank`
   body, so `provider: "dashscope"` with `gte-rerank-v2` works. `presets.dashscope_rerank()` pins
   the path and workspace-host composition.
+
+### Fixed
+
+- **`cliver` CLI: System One startup and help** — the single-LLM + single-System-One shape now
+  preflights the System One provider, so a bad decision-model configuration fails as a startup
+  error; `--help` lists the `CLIVER_SYSTEM_ONE_*` and `CLIVER_SELECTOR` variables.
 
 ## [0.3.2] - 2026-11-22
 
