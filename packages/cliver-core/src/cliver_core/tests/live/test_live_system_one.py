@@ -206,12 +206,16 @@ async def test_system_one_filters_tools_and_skills(tmp_path: Path) -> None:
         trace = response.message.trace or []
         advertised = tool_names(trace[0])
         regular = advertised - {"FindSkills", "ActivateSkill"}
-        assert len(regular) == selector.top_k_tools
+        # top_k is an upper bound: the close-read Noul gate drops candidates
+        # that do not fit, so a focused question may keep fewer than top_k.
+        assert 0 < len(regular) <= selector.top_k_tools
         assert regular <= TOOL_NAMES
+        assert "query_weather" in regular
 
         system_prompt = trace[0]["request"]["system_prompt"] or ""
         visible_skills = {name for name in SKILL_NAMES if name in system_prompt}
-        assert len(visible_skills) == selector.top_k_skills
+        assert 0 < len(visible_skills) <= selector.top_k_skills
+        assert "weather-brief" in visible_skills
     finally:
         await agent.aclose()
         await selector.binding.aclose()
