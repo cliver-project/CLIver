@@ -63,6 +63,14 @@ def build_parser() -> argparse.ArgumentParser:
             "  CLIVER_BASE_URL   endpoint for any compatible server (with --base-url)\n"
             "  CLIVER_PROTOCOL   openai (default) or anthropic (with --protocol)\n"
             "  CLIVER_API_KEY    API key; otherwise the brand's variable (DEEPSEEK_API_KEY, ...)\n"
+            "  CLIVER_SYSTEM_ONE_PROVIDER  bailian, typesafe, laya, or a custom endpoint\n"
+            "  CLIVER_SYSTEM_ONE_MODEL     decision model (optional for bailian/typesafe)\n"
+            "  CLIVER_SYSTEM_ONE_BASE_URL  custom Jev-compatible /v1/systemone base\n"
+            "  CLIVER_SYSTEM_ONE_WORKSPACE_ID  Bailian workspace id; optional with BASE_URL\n"
+            "                            (REGION: CLIVER_SYSTEM_ONE_REGION)\n"
+            "  CLIVER_SYSTEM_ONE_API_KEY   key; else DASHSCOPE_API_KEY / TYPESAFE_API_KEY\n"
+            "  CLIVER_SELECTOR   on/off: rank tools and skills with System One\n"
+            "  CLIVER_SELECTOR_MIN_TOOLS, CLIVER_SELECTOR_MIN_SKILLS  activation thresholds\n"
             "  CLIVER_CONF_DIR   config directory; {config_dir}/.env is loaded at startup\n"
             "  CLIVER_CONFIG     explicit JSON config file (default: user + project config.json)\n"
         ),
@@ -163,9 +171,9 @@ def main(argv: list[str] | None = None) -> int:
                 build()
             return _run_media_command(parser, media_command, prompt, binding, args.out, args.language)
 
-        run_binding, model_bindings, system_one_binding, _ = _resolve_bindings(config, args)
+        run_binding, model_bindings, system_one_binding, system_one_bindings = _resolve_bindings(config, args)
         display_binding = run_binding.llm if isinstance(run_binding, ModelBindings) else run_binding
-        _preflight(run_binding, model_bindings)
+        _preflight(run_binding, model_bindings, system_one_bindings)
         mcp = create_mcp_client(config, cwd=Path.cwd())
         _report_mcp(mcp)
         if config.selector_env:
@@ -506,10 +514,14 @@ def _resolve_bindings(
     return model_bindings, model_bindings, system_one, system_one_bindings
 
 
-def _preflight(binding, model_bindings: ModelBindings | None) -> None:
+def _preflight(
+    binding,
+    model_bindings: ModelBindings | None,
+    system_one_bindings: list[ModelBinding] | None = None,
+) -> None:
     """Build configured providers now, so bad settings fail as a one-line error."""
     if model_bindings is None:
-        targets = [binding]
+        targets = [binding, *(system_one_bindings or [])]
     else:
         targets = [*model_bindings.get_all("llm"), *model_bindings.get_all("system_one")]
     for target in targets:

@@ -320,8 +320,46 @@ def test_help_documents_the_runtime_environment_variables(capsys):
         "CLIVER_PROTOCOL",
         "CLIVER_API_KEY",
         "CLIVER_CONF_DIR",
+        "CLIVER_SYSTEM_ONE_PROVIDER",
+        "CLIVER_SYSTEM_ONE_MODEL",
+        "CLIVER_SYSTEM_ONE_BASE_URL",
+        "CLIVER_SYSTEM_ONE_WORKSPACE_ID",
+        "CLIVER_SYSTEM_ONE_API_KEY",
+        "CLIVER_SELECTOR",
     ):
         assert name in out
+    assert "optional with BASE_URL" in out
+
+
+def test_main_preflights_a_broken_system_one_binding(monkeypatch, capsys):
+    class BrokenSystemOne(FakeBinding):
+        purpose = "system_one"
+
+        def build_provider(self):
+            raise ValueError("the bailian decision model needs a workspace id")
+
+    built: list = []
+    monkeypatch.setattr(cli, "load_environment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "load_config", lambda **kwargs: CLIConfig())
+    monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
+    monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
+    monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: BrokenSystemOne())
+    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+
+    def build_agent(binding, **kwargs):
+        built.append(binding)
+        return FakeAgent()
+
+    monkeypatch.setattr(cli, "build_agent", build_agent)
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["hello", "--yes"])
+
+    assert excinfo.value.code == 2
+    err = capsys.readouterr().err
+    assert "bailian decision model needs a workspace id" in err
+    assert "Traceback" not in err
+    assert built == []
 
 
 def test_main_reports_a_missing_optional_backend_without_a_traceback(monkeypatch, capsys):
