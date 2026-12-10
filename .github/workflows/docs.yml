@@ -48,7 +48,12 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: ./website/dist
+          # A re-run keeps the previous attempt's artifact; a per-attempt name
+          # keeps deploy-pages from finding two artifacts with the same name.
+          name: github-pages-${{ github.run_attempt }}
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
