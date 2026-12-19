@@ -9,7 +9,7 @@ from typing import Optional
 
 from cliver_core.policy import current_policy
 from cliver_core.tool import tool
-from cliver_core.util import _safe_int
+from cliver_core.util import _safe_int, decode_output
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +58,26 @@ def run_shell_command(
     # ``directory`` param (logged so the override is never silent).
     policy = current_policy()
     env = None
+    if directory is not None:
+        try:
+            directory = os.fspath(directory)
+        except TypeError:
+            return [{"error": f"directory must be a path string (got {directory!r})"}]
+        if isinstance(directory, bytes):
+            directory = os.fsdecode(directory)
+        if not directory:
+            directory = None
     run_cwd = directory
     if policy is not None:
         env = policy.env.build(os.environ)
         if policy.cwd is not None:
-            if directory and Path(directory).resolve() != Path(policy.cwd).resolve():
-                logger.info("Bash: execution policy pins cwd to %s, ignoring directory=%s", policy.cwd, directory)
+            if directory:
+                try:
+                    differs = Path(directory).resolve() != Path(policy.cwd).resolve()
+                except OSError:
+                    differs = True
+                if differs:
+                    logger.info("Bash: execution policy pins cwd to %s, ignoring directory=%s", policy.cwd, directory)
             run_cwd = str(policy.cwd)
 
     system = platform.system()
@@ -73,23 +87,24 @@ def run_shell_command(
         shell_cmd = ["bash", "-c", command]
 
     try:
+        # Capture raw bytes: decoding text=True with strict UTF-8 fails in the
+        # reader thread when Windows tools emit CP936/GBK output.
         result = subprocess.run(
             shell_cmd,
             capture_output=True,
-            text=True,
             timeout=timeout_s,
             cwd=run_cwd,
             env=env,
         )
 
+        stdout = decode_output(result.stdout)
+        stderr = decode_output(result.stderr)
         output_parts = []
-        if result.stdout:
-            stdout = result.stdout
+        if stdout:
             if len(stdout) > MAX_OUTPUT_LENGTH:
                 stdout = stdout[:MAX_OUTPUT_LENGTH] + "\n... (output truncated)"
             output_parts.append(stdout)
-        if result.stderr:
-            stderr = result.stderr
+        if stderr:
             if len(stderr) > MAX_OUTPUT_LENGTH:
                 stderr = stderr[:MAX_OUTPUT_LENGTH] + "\n... (stderr truncated)"
             output_parts.append(f"STDERR:\n{stderr}")

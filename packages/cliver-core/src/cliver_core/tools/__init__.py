@@ -5,8 +5,10 @@ objects via ``@tool``; :func:`discover_builtin_tools` imports them and collects
 the tools. Modules prefixed with ``_`` are internal helpers and are skipped.
 
 CLI-coupled tools (ask_user_question, cliver_help, create_task, memory,
-search_sessions, web_search, image_generate, skill, browse_web, browser_action)
-are re-derived in later phases.
+search_sessions, image_generate, skill, browse_web, browser_action) are
+re-derived in later phases. The API-backed ``WebSearch`` tool is opt-in and
+built with :func:`cliver_core.tools.web_search.make_web_search_tool` rather
+than registered as a static builtin.
 """
 
 from __future__ import annotations

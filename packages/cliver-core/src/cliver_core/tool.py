@@ -182,13 +182,48 @@ def tool(
         # Normalize execute to sync, with argument coercion.  Async tools also
         # expose their native coroutine factory for AgentCore to await on its
         # own loop; `execute` stays available for direct synchronous callers.
+        tool_name = name or fn.__name__
+        accepted = {
+            param_name
+            for param_name, param in sig.parameters.items()
+            if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        }
+        required = {
+            param_name
+            for param_name, param in sig.parameters.items()
+            if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            and param.default is inspect.Parameter.empty
+        }
+        accepts_var_kw = any(param.kind is inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+
+        def _invalid_args_error(kwargs: dict[str, Any]) -> list[dict] | None:
+            """Reject unknown/missing arguments as a tool error, never a TypeError."""
+            problems: list[str] = []
+            if not accepts_var_kw:
+                unknown = sorted(set(kwargs) - accepted)
+                if unknown:
+                    problems.append(f"unexpected argument(s): {', '.join(unknown)}")
+            missing = sorted(required - set(kwargs))
+            if missing:
+                problems.append(f"missing required argument(s): {', '.join(missing)}")
+            if not problems:
+                return None
+            allowed = ", ".join(sorted(accepted)) or "(none)"
+            return [{"error": f"{tool_name}: {'; '.join(problems)}. Allowed arguments: {allowed}."}]
+
         execute_async = None
         if inspect.iscoroutinefunction(fn):
 
             def _execute_sync(**kwargs):
+                error = _invalid_args_error(kwargs)
+                if error is not None:
+                    return error
                 return asyncio.run(fn(**_coerce_args(parameters, kwargs)))
 
             async def _execute_async(**kwargs):
+                error = _invalid_args_error(kwargs)
+                if error is not None:
+                    return error
                 return await fn(**_coerce_args(parameters, kwargs))
 
             execute = _execute_sync
@@ -196,12 +231,15 @@ def tool(
         else:
 
             def _execute_coerced(**kwargs):
+                error = _invalid_args_error(kwargs)
+                if error is not None:
+                    return error
                 return fn(**_coerce_args(parameters, kwargs))
 
             execute = _execute_coerced
 
         return CLIverTool(
-            name=name or fn.__name__,
+            name=tool_name,
             description=description or _first_line(inspect.getdoc(fn) or ""),
             long_description=inspect.getdoc(fn),
             parameters=parameters,

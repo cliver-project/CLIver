@@ -704,6 +704,8 @@ def test_local_package_is_usable_without_heavy_dependencies() -> None:
         [sys.executable, "-c", textwrap.dedent(_IMPORT_GUARD_SCRIPT)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"

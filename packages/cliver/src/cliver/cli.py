@@ -36,6 +36,7 @@ from cliver.listing import (
     skills_payload,
 )
 from cliver.repl import run_repl
+from cliver.web_tools import build_web_tools
 
 __all__ = ["build_parser", "main"]
 
@@ -87,6 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
             "  CLIVER_SELECTOR_MIN_TOOLS, CLIVER_SELECTOR_MIN_SKILLS  activation thresholds\n"
             "  CLIVER_CONF_DIR   config directory; {config_dir}/.env is loaded at startup\n"
             "  CLIVER_CONFIG     explicit JSON config file (default: user + project config.json)\n"
+            "  CLIVER_SEARCH_PROVIDER  web search API: deepseek, tavily, brave, serper, bocha\n"
+            "  CLIVER_SEARCH_API_KEY   search API key; else DEEPSEEK_API_KEY / TAVILY_API_KEY / ...\n"
+            "  CLIVER_SEARCH_BASE_URL, CLIVER_SEARCH_TIMEOUT  optional search endpoint/timeout\n"
+            "  CLIVER_FETCH_PROVIDER   page fetch API fallback: deepseek or tavily\n"
+            "                          (defaults to CLIVER_SEARCH_PROVIDER when unset)\n"
+            "  CLIVER_FETCH_API_KEY    fetch API key; else provider key variable\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -227,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             candidate_selector = selector_from_env(system_one_binding)
+        web_tools = build_web_tools(config)
         agent = build_agent(
             model_bindings if model_bindings is not None else run_binding,
             cwd=Path.cwd(),
@@ -236,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             candidate_selector=candidate_selector,
             mcp_client=mcp.client,
             skill_sources=config.skill_sources,
+            web_tools=web_tools,
         )
     except (OSError, ImportError, ValueError) as exc:
         parser.exit(2, f"{parser.prog}: error: {exc}\n")

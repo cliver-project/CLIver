@@ -128,8 +128,9 @@ def test_build_agent_wires_builtin_tools_and_all_skill_sources(tmp_path):
 
     assert agent.tool_registry.tool_names == BUILTIN_TOOL_NAMES
     skills = {skill.name for skill in agent.skill_manager.list_skills()}
-    assert {"brainstorm", "write-plan", "execute-plan", "wbs-planner"} <= skills
+    assert skills == set()
     assert str(tmp_path) in agent._builtin_system_prompt
+    assert "WebSearch" in agent._builtin_system_prompt
 
 
 def test_build_agent_accepts_model_bindings_and_injects_the_mcp_client(tmp_path):
@@ -255,3 +256,23 @@ async def test_event_logger_reports_tool_arguments_results_and_errors():
         '[tool] Bash {"command":"false"} ...',
         "[tool] Bash failed: boom (7 ms)",
     ]
+
+
+def test_build_agent_registers_provider_bound_web_tools(tmp_path):
+    from cliver_core import tool
+
+    @tool(name="WebSearch", description="provider-bound search")
+    def search(query: str) -> list[dict]:
+        return [{"text": query}]
+
+    binding = ModelBinding.llm(model="m", api_key="k", base_url="https://example.com/v1")
+    agent = build_agent(
+        binding,
+        cwd=tmp_path,
+        config_dir=tmp_path / "conf",
+        home=tmp_path / "home",
+        web_tools=[search],
+    )
+
+    assert agent.tool_registry.get("WebSearch") is search
+    assert agent.tool_registry.tool_names == sorted([*BUILTIN_TOOL_NAMES, "WebSearch"])

@@ -76,7 +76,10 @@ and skills and only advertises the best fits.
 
 ## Skills in the CLI Application
 
-The `cliver` application supplies eight skill sources: builtin skills, `{config_dir}/skills`,
-`~/.agents/skills`, and project-local `.cliver`, `.agent`, `.claude`, `.gemini`, and `.qwen`
-directories. It also ships four builtin skills — `brainstorm`, `write-plan`, `execute-plan`,
-and `wbs-planner`.
+The `cliver` application supplies user-level and project-local skill sources: `{config_dir}/skills`,
+`~/.agents/skills`, compatibility directories shared with other agents (`.claude`, `.copilot`,
+`.gemini`, `.qwen`), and project-local `.cliver`, `.agent`, `.agents`, `.claude`, `.github`,
+`.gemini`, and `.qwen` directories, plus extra `skills.sources` from configuration.
+
+No skills are bundled with the application — install them from a skills hub or place them in
+one of the configured source directories.

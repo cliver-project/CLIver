@@ -88,6 +88,8 @@ def test_cliver_core_imports_with_only_declared_deps() -> None:
         [sys.executable, "-c", textwrap.dedent(_INSTALL_AND_IMPORT)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert result.returncode == 0, (

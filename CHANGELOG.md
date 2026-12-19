@@ -20,6 +20,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assistant's text (including intermediate narration) to stdout, like the REPL, and print tool
   arguments, a short result summary, and tool error messages on stderr. The CLI's
   `--max-iterations` now defaults to no limit; pass `N` to bound the loop.
+- **cliver-core: API-backed `WebSearch` and `WebFetch` fallback** — new opt-in `WebSearch`
+  tool (`make_web_search_tool()`) and a `WebFetch` fallback backed by web search/fetch APIs
+  instead of search-engine HTML scraping. `cliver_core.web` ships providers for DeepSeek
+  Search & Fetch (`/v1/tools/search`, `/v1/tools/fetch`), Tavily Search & Extract, and
+  Brave / Serper / Bocha search, with `CLIVER_SEARCH_*` / `CLIVER_FETCH_*` environment
+  resolution and a tool-error message when no provider is configured. `WebFetch` retries
+  through the configured fetch API when a direct request fails with a connection reset,
+  timeout, or bot block.
+- **cliver: `web.search` / `web.fetch` configuration** — the CLI config gains a `web` section
+  (and shared root shorthand) selecting the provider, API key/key env, base URL, and timeout;
+  an omitted `web.fetch` (or `CLIVER_FETCH_PROVIDER`) falls back to the search provider when
+  it supports fetching (deepseek/tavily), with fetch-specific values overriding;
+  `build_web_tools()` registers the single provider-bound `WebSearch` / `WebFetch` tools and
+  environment variables override config entries. `WebSearch` is `SAFE` and is registered when
+  a search provider is configured.
+
+### Removed
+
+- **cliver: bundled builtin skills** — the four shipped skills (`brainstorm`, `execute-plan`,
+  `wbs-planner`, `write-plan`) and the `builtin` skill source were removed. Skills now come
+  only from user-level, project-local, and configured sources (install them from external
+  skill hubs or place them in a configured source directory).
 
 ### Fixed
 
@@ -35,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Packaging: POSIX/PAX source distributions** — both packages now require
   `uv_build>=0.13,<0.14`, so sdists carry POSIX PAX tar headers instead of the deprecated
   GNU-style headers PyPI warns about.
+- **cliver-core: Windows subprocess output decoding** — `Bash`, `Exec`, and `Grep` capture
+  raw bytes and decode them with a shared fallback helper (strict UTF-8 including BOM, then
+  GB18030/GBK per line, then UTF-8 with replacement) instead of strict UTF-8 text mode, which
+  raised `UnicodeDecodeError` in the reader thread under Python 3.15's UTF-8 mode on Chinese
+  Windows and dropped stdout. Mixed UTF-8/GBK output stays readable and line endings are
+  preserved. `Exec` also accepts the optional `directory` argument (honoring a pinned
+  execution-policy cwd), and `Read` continues to accept numeric-string `offset`/`limit` with
+  clear tool errors on invalid input.
+- **cliver-core: tool argument validation** — decorated tools return a clear tool error for
+  unexpected or missing arguments instead of an uncaught `TypeError`; `Grep` validates string
+  `pattern`/`path`, `FindSkills` validates `limit`, and `TodoWrite` rejects a non-list
+  `todos`.
 
 ## [0.3.4] - 2026-12-19
 

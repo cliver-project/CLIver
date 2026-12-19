@@ -2,10 +2,11 @@
 
 cliver-core deliberately owns no discovery: ``SkillManager`` reads only the
 directories an application supplies.  This module supplies CLIver's
-conventions — the builtin skills shipped with the package, the user-level
-directories shared with other coding agents, and the project-local
-directories — in ascending priority order.  Later sources override earlier
-ones with the same skill name, as in the legacy CLI.
+conventions — the user-level directories shared with other coding agents,
+the project-local directories, and configured extra sources — in ascending
+priority order.  Later sources override earlier ones with the same skill
+name.  No skills are bundled; install them from external hubs or place them
+in one of these sources.
 """
 
 from __future__ import annotations
@@ -18,10 +19,7 @@ from cliver_core.skill import Skill, SkillManager
 
 from cliver.paths import get_config_dir
 
-BUILTIN_SKILLS_DIR = Path(__file__).parent / "builtin"
-
 __all__ = [
-    "BUILTIN_SKILLS_DIR",
     "SkillSource",
     "create_skill_manager",
     "default_skill_sources",
@@ -51,15 +49,14 @@ def default_skill_sources(
     process working directory, and the user's home directory.
 
     *extra_sources* are configuration-file additions.  They are appended
-    after the built-in sources, so an explicitly configured directory wins
-    over every conventional one.  Duplicate paths keep their first label.
+    after the conventional sources, so an explicitly configured directory
+    wins over every conventional one.  Duplicate paths keep their first label.
     """
     home_dir = Path.home() if home is None else Path(home).expanduser()
     config_path = get_config_dir(home=home_dir) if config_dir is None else Path(config_dir).expanduser()
     project_dir = Path.cwd() if cwd is None else Path(cwd).expanduser()
 
     sources = [
-        SkillSource(BUILTIN_SKILLS_DIR, "builtin"),
         SkillSource(config_path / "skills", "global (cliver)"),
         SkillSource(home_dir / ".agents" / "skills", "global (agents)"),
         SkillSource(home_dir / ".claude" / "skills", "global (.claude compat)"),

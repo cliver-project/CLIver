@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import cliver.cli as cli
 import cliver.media as media
 import pytest
-from cliver.config import CLIConfig, MCPSelection
+from cliver.config import CLIConfig, MCPSelection, WebProviderConfig
 from cliver_core import CLIverMessage, ModelBinding, ProviderError
 from cliver_core.media import MediaContent, MediaType
 from cliver_core.provider import CLIverResponse
@@ -229,9 +229,9 @@ def test_main_uses_run_skill_when_requested(monkeypatch, capsys):
     fake = FakeAgent("skill answer")
     patch_agent(monkeypatch, fake)
 
-    assert cli.main(["hello", "--skill", "write-plan", "--yes"]) == 0
+    assert cli.main(["hello", "--skill", "demo-skill", "--yes"]) == 0
 
-    assert fake.calls == [("stream_skill", "write-plan:hello")]
+    assert fake.calls == [("stream_skill", "demo-skill:hello")]
     assert "skill answer" in capsys.readouterr().out
 
 
@@ -281,7 +281,7 @@ def test_main_requires_a_prompt_for_a_skill_in_an_interactive_session(monkeypatc
     monkeypatch.setattr(sys, "stdout", TtyStringIO())
 
     with pytest.raises(SystemExit):
-        cli.main(["--skill", "write-plan", "--yes"])
+        cli.main(["--skill", "demo-skill", "--yes"])
 
 
 def test_main_reports_a_configuration_error_without_a_traceback(monkeypatch, capsys):
@@ -590,3 +590,26 @@ def test_main_media_command_requires_a_prompt(monkeypatch):
         cli.main(["image"])
 
     assert excinfo.value.code == 2
+
+
+def test_main_passes_configured_web_tools_to_build_agent(monkeypatch):
+    monkeypatch.delenv("CLIVER_SEARCH_PROVIDER", raising=False)
+    monkeypatch.delenv("CLIVER_FETCH_PROVIDER", raising=False)
+    fake = FakeAgent()
+    config = CLIConfig(web_search=WebProviderConfig("deepseek", api_key="dummy"))
+    captured: dict = {}
+    monkeypatch.setattr(cli, "load_environment", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "load_config", lambda **kwargs: config)
+    monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
+    monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
+    monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
+    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+
+    def build_agent(binding, **kwargs):
+        captured.update(kwargs)
+        return fake
+
+    monkeypatch.setattr(cli, "build_agent", build_agent)
+
+    assert cli.main(["hello", "--yes"]) == 0
+    assert [tool.name for tool in captured["web_tools"]] == ["WebSearch"]

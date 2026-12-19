@@ -44,7 +44,7 @@ packages/cliver/src/cliver/
 ├── app.py              # app wiring: env config, tools, skills, permission gate
 ├── cli.py              # one-shot `cliver` command
 ├── paths.py            # config-directory resolution
-└── skills/             # eight-source discovery + four builtin skills
+└── skills/             # user/project skill discovery sources
 ```
 
 ## Website
@@ -66,9 +66,10 @@ npm run build             # Static output to website/dist/
 ## Config Directory
 
 The CLI application resolves its config directory from `CLIVER_CONF_DIR`, `%APPDATA%/cliver`
-on Windows, or `~/.cliver` otherwise. Skills come from eight sources: builtin,
-`{config_dir}/skills`, `~/.agents/skills`, and project-local `.cliver`, `.agent`, `.claude`,
-`.gemini`, `.qwen`.
+on Windows, or `~/.cliver` otherwise. Skills come from user-level and project-local sources:
+`{config_dir}/skills`, `~/.agents/skills`, other agents' compatibility directories, and
+project-local `.cliver`, `.agent`, `.agents`, `.claude`, `.github`, `.gemini`, `.qwen`
+directories. No skills are bundled.
 
 ## Key Design Decisions
 

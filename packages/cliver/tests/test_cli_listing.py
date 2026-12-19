@@ -61,7 +61,7 @@ def test_skills_lists_name_source_and_description(monkeypatch, capsys):
     patch_cli(
         monkeypatch,
         skills=[
-            SkillEntry(name="alpha", description="First skill", source="builtin", path="/skills/alpha"),
+            SkillEntry(name="alpha", description="First skill", source="config", path="/skills/alpha"),
             SkillEntry(name="beta", description="", source="project (.cliver)", path="/project/beta"),
         ],
     )
@@ -69,7 +69,7 @@ def test_skills_lists_name_source_and_description(monkeypatch, capsys):
     assert cli.main(["skills"]) == 0
 
     assert capsys.readouterr().out.splitlines() == [
-        "alpha  (builtin)  First skill",
+        "alpha  (config)  First skill",
         "beta  (project (.cliver))",
     ]
 
@@ -77,13 +77,13 @@ def test_skills_lists_name_source_and_description(monkeypatch, capsys):
 def test_skills_json_payload(monkeypatch, capsys):
     patch_cli(
         monkeypatch,
-        skills=[SkillEntry(name="alpha", description="First skill", source="builtin", path="/skills/alpha")],
+        skills=[SkillEntry(name="alpha", description="First skill", source="config", path="/skills/alpha")],
     )
 
     assert cli.main(["skills", "--json"]) == 0
 
     assert json.loads(capsys.readouterr().out) == {
-        "skills": [{"name": "alpha", "description": "First skill", "source": "builtin", "path": "/skills/alpha"}]
+        "skills": [{"name": "alpha", "description": "First skill", "source": "config", "path": "/skills/alpha"}]
     }
 
 

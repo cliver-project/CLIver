@@ -74,7 +74,10 @@ from cliver_core.tools import discover_builtin_tools
 agent = AgentCore(bindings, builtin_tools=discover_builtin_tools())
 ```
 
-`ToolRegistry` and the `@tool` decorator build custom tools.
+`WebSearch` is not a static builtin — build it once with
+`cliver_core.tools.web_search.make_web_search_tool(provider)` (the CLI registers it when
+`web.search` is configured; `WebFetch` falls back to a configured fetch API). `ToolRegistry`
+and the `@tool` decorator build custom tools.
 
 ## Capabilities
 

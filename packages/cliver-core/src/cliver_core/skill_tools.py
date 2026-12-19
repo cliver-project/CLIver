@@ -229,6 +229,10 @@ def make_find_skills_tool(manager: SkillManager, search: SkillSearch | None = No
         skills = manager.list_skills()
         if not skills:
             return [{"text": "No skills are available."}]
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            return [{"error": f"limit must be a positive integer (got {limit!r})"}]
         limit = max(1, min(limit, MAX_SEARCH_LIMIT))
         if search is not None:
             matches = list(_resolve(search(query, skills)))

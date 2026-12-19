@@ -32,7 +32,7 @@ progress and the final answer are both visible; tool activity (name, arguments, 
 short result summary, and any tool error) is printed to stderr. The agent loop runs until a
 final answer by default — pass `--max-iterations N` to cap it.
 
-Safe tools (`Read`, `LS`, `Grep`, `TodoRead`, `TodoWrite`) run without approval. ASK tools
+Safe tools (`Read`, `LS`, `Grep`, `TodoRead`, `TodoWrite`, `WebSearch`) run without approval. ASK tools
 (`Write`, `Bash`, `Exec`, `WebFetch`) go through the SAFE/ASK gate: the CLI prompts on an
 interactive terminal and denies them in a non-interactive session unless `--yes` is passed.
 
@@ -147,6 +147,47 @@ calls. Pass `--tools` to connect to each selected server and list its tool names
 descriptions; an unreachable server is reported on its own line and does not fail the rest of
 the listing. `--json` prints one JSON object for either command.
 
+### Web search and fetch APIs
+
+`WebSearch` (and the `WebFetch` fallback) use JSON APIs instead of scraping search-engine HTML
+pages, so captchas and connection resets from the default search engine no longer block web
+lookups. Configure a provider under `web` in `{config_dir}/config.json` (or the project config):
+
+```json
+{
+  "web": {
+    "search": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"},
+    "fetch": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}
+  }
+}
+```
+
+A shared block (`"web": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}`) configures
+both capabilities; set a section to `false` to disable it. Providers: `deepseek` (Search &
+Fetch; default key `DEEPSEEK_API_KEY`), `tavily` (Search & Extract; `TAVILY_API_KEY`), and
+`brave` (`BRAVE_API_KEY`) / `serper` (`SERPER_API_KEY`) / `bocha` (`BOCHA_API_KEY`) for search
+only. Each section also accepts `api_key`, `base_url`, and `timeout` (seconds).
+
+Environment variables override the config file and enable the tools without editing JSON:
+
+```bash
+export CLIVER_SEARCH_PROVIDER=deepseek   # deepseek, tavily, brave, serper, bocha
+export CLIVER_FETCH_PROVIDER=deepseek    # optional: deepseek or tavily; defaults to search provider
+# optional: CLIVER_SEARCH_API_KEY, CLIVER_FETCH_API_KEY,
+#           CLIVER_SEARCH_BASE_URL, CLIVER_FETCH_BASE_URL,
+#           CLIVER_SEARCH_TIMEOUT, CLIVER_FETCH_TIMEOUT
+```
+
+Without an explicit key variable (`CLIVER_SEARCH_API_KEY` / `CLIVER_FETCH_API_KEY`), the
+provider's conventional variable such as `DEEPSEEK_API_KEY` is used. When
+`CLIVER_FETCH_PROVIDER` is unset, the page-fetch fallback uses `CLIVER_SEARCH_PROVIDER`
+when that provider supports fetching (`deepseek` or `tavily`), with `CLIVER_FETCH_*`
+variables overriding the search-side values; the same rule applies to an omitted
+`web.fetch` config section. `WebSearch` is registered
+only when a search provider is configured and never falls back to HTML scraping; `WebFetch`
+still fetches directly first and retries through the configured fetch API when the direct
+request fails.
+
 ### Interactive REPL
 
 Run `cliver` with no prompt on a terminal to start the REPL:
@@ -237,19 +278,20 @@ The application resolves its config directory in this order:
 
 ## Skill Sources
 
-Skills are discovered from eight sources, with later sources overriding earlier ones by name:
+Skills are discovered from user-level and project-local sources, with later sources
+overriding earlier ones by name:
 
-1. Builtin skills shipped with the application
-2. `{config_dir}/skills`
-3. `~/.agents/skills`
-4. Project-local `.cliver/skills`
-5. Project-local `.agent/skills`
-6. Project-local `.claude/skills`
-7. Project-local `.gemini/skills`
-8. Project-local `.qwen/skills`
+1. `{config_dir}/skills`
+2. `~/.agents/skills`
+3. User-level compatibility directories: `~/.claude/skills`, `~/.copilot/skills`,
+   `~/.gemini/skills`, `~/.qwen/skills`
+4. Project-local `.cliver/skills`, `.agent/skills`
+5. Project-local compatibility directories: `.agents/skills`, `.claude/skills`,
+   `.github/skills`, `.gemini/skills`, `.qwen/skills`
+6. Extra `skills.sources` configured in `config.json` (highest priority)
 
-The application ships four builtin skills: `brainstorm`, `write-plan`, `execute-plan`, and
-`wbs-planner`.
+No skills are bundled with the application. Install skills from a skills hub or place them in
+one of the source directories above.
 
 ## Workspace Development
 

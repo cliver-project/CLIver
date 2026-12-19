@@ -10,7 +10,7 @@ CLIver is an **embeddable agent core with a companion CLI**, built from two pack
 
 - **`cliver-core`** — the embeddable engine: an agent loop with tool calling, provider engines
   for the OpenAI and Anthropic protocols, per-purpose model bindings (chat, image, video, TTS,
-  ASR, embed, rerank), nine built-in tools, Agent Skills, MCP, and opt-in permission and
+  ASR, embed, rerank), nine built-in tools, API-backed web search, Agent Skills, MCP, and opt-in permission and
   execution-policy axes. No CLI, database, or config files — Python objects in, messages out.
 - **`cliver`** — the CLI application built on `cliver-core`: config-path and skill-discovery
   conventions plus a `cliver` command that runs one task per invocation or starts a streaming

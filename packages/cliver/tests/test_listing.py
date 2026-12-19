@@ -63,7 +63,7 @@ def test_list_skills_uses_source_labels_and_overrides(tmp_path: Path) -> None:
     cwd = tmp_path / "project"
     home = tmp_path / "home"
     team = tmp_path / "team-skills"
-    write_skill(team, "brainstorm", "team brainstorm")
+    write_skill(team, "team-skill", "team description")
     write_skill(cwd / ".cliver" / "skills", "project-skill", "from the project")
     write_skill(home / ".claude" / "skills", "home-skill", "from home")
 
@@ -72,29 +72,28 @@ def test_list_skills_uses_source_labels_and_overrides(tmp_path: Path) -> None:
 
     by_name = {entry.name: entry for entry in entries}
     assert [entry.name for entry in entries] == sorted(by_name)
-    assert by_name["brainstorm"].description == "team brainstorm"
-    assert by_name["brainstorm"].source == "config"
-    assert by_name["brainstorm"].path == str(team / "brainstorm")
+    assert by_name["team-skill"].description == "team description"
+    assert by_name["team-skill"].source == "config"
+    assert by_name["team-skill"].path == str(team / "team-skill")
     assert by_name["project-skill"].source == "project (.cliver)"
     assert by_name["home-skill"].source == "global (.claude compat)"
-    assert "execute-plan" in by_name  # builtin skill still present
-    assert by_name["execute-plan"].source == "builtin"
+    assert set(by_name) == {"team-skill", "project-skill", "home-skill"}
 
 
 def test_skills_payload_and_format() -> None:
     entries = [
-        SkillEntry(name="alpha", description="First line\nsecond line", source="builtin", path="/skills/alpha"),
+        SkillEntry(name="alpha", description="First line\nsecond line", source="config", path="/skills/alpha"),
         SkillEntry(name="beta", description="", source="project (.cliver)", path="/project/beta"),
     ]
 
     assert skills_payload(entries) == {
         "skills": [
-            {"name": "alpha", "description": "First line\nsecond line", "source": "builtin", "path": "/skills/alpha"},
+            {"name": "alpha", "description": "First line\nsecond line", "source": "config", "path": "/skills/alpha"},
             {"name": "beta", "description": "", "source": "project (.cliver)", "path": "/project/beta"},
         ]
     }
     assert format_skills(entries) == [
-        "alpha  (builtin)  First line second line",
+        "alpha  (config)  First line second line",
         "beta  (project (.cliver))",
     ]
     assert format_skills([]) == ["No skills found."]

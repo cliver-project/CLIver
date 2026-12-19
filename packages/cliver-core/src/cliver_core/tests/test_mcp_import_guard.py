@@ -69,6 +69,8 @@ def test_mcp_module_is_importable_without_the_sdk() -> None:
         [sys.executable, "-c", textwrap.dedent(_SCRIPT)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"

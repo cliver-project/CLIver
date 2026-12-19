@@ -1,7 +1,7 @@
 """Application-side wiring for the CLI.
 
 The core stays config-free: this module supplies CLIver's conventions — the
-eight skill sources, the builtin toolset, the identity prompt, the model
+skill discovery sources, the builtin toolset, the identity prompt, the model
 endpoint from environment variables, and the interactive permission callback.
 """
 
@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TextIO
 
-from cliver_core import AgentCore, Decision, ModelBinding, ModelBindings, ToolCallContext, presets
+from cliver_core import AgentCore, CLIverTool, Decision, ModelBinding, ModelBindings, ToolCallContext, presets
 from cliver_core.events import InferenceEvent, InferenceEventType, ToolEvent, ToolEventType
 from cliver_core.local import LocalSystemOneProvider, local_system_one
 from cliver_core.provider.providers import API_KEY_ENV
@@ -284,6 +284,7 @@ def build_agent(
     candidate_selector=None,
     mcp_client=None,
     skill_sources: Iterable[str | Path] = (),
+    web_tools: Iterable[CLIverTool] = (),
 ) -> AgentCore:
     """Build an ``AgentCore`` with CLIver's tools, skills, and identity.
 
@@ -292,6 +293,8 @@ def build_agent(
     only used with the single-binding form.  *mcp_client* is injected as-is;
     the caller owns its lifecycle.  Media tools are registered for each purpose
     bound on *bindings* (``image``, ``video``, ``tts``/``audio``, ``asr``).
+    *web_tools* replaces the builtin ``WebSearch`` / ``WebFetch`` definitions
+    with provider-bound versions (see :func:`cliver.web_tools.build_web_tools`).
     """
     working_dir = Path.cwd() if cwd is None else Path(cwd)
     bindings = _as_bindings(binding, system_one_binding)
@@ -311,6 +314,7 @@ def build_agent(
         builtin_system_prompt=_system_prompt(working_dir),
     )
     agent.tool_registry.register_all(build_media_tools(agent, bindings))
+    agent.tool_registry.register_all(list(web_tools))
     return agent
 
 
@@ -489,6 +493,8 @@ def _system_prompt(cwd: Path) -> str:
     return (
         "You are CLIver, a terminal AI assistant. Use the available tools to inspect the "
         "workspace and do work accurately; prefer reading files over guessing. When a task "
+        "needs current or external web information, use WebSearch if it is available and "
+        "WebFetch to read a specific URL; do not scrape search engines. When a task "
         "matches an available skill, activate it before proceeding. "
         f"The current working directory is {cwd}."
     )

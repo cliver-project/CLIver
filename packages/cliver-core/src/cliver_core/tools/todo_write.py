@@ -115,6 +115,9 @@ def todo_write(todos: list[dict]) -> list[dict]:
             content (str): Description of the task.
             status (str): One of 'pending', 'in_progress', or 'completed'.
     """
+    if not isinstance(todos, list):
+        return [{"error": f"todos must be a list of objects (got {type(todos).__name__})"}]
+
     # Ensure we store a clean copy
     validated = [dict(item) if not isinstance(item, dict) else item for item in todos]
     return [{"text": format_todo_summary(_store_todos(validated))}]

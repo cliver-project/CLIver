@@ -1,0 +1,120 @@
+"""Build CLIver's web tools from the ``web`` config section and env overrides.
+
+Environment variables win over config-file entries, matching the CLI's other
+settings:
+
+- ``CLIVER_SEARCH_PROVIDER`` / ``CLIVER_SEARCH_API_KEY`` /
+  ``CLIVER_SEARCH_BASE_URL`` / ``CLIVER_SEARCH_TIMEOUT``
+- ``CLIVER_FETCH_PROVIDER`` / ``CLIVER_FETCH_API_KEY`` /
+  ``CLIVER_FETCH_BASE_URL`` / ``CLIVER_FETCH_TIMEOUT``
+
+When ``CLIVER_FETCH_PROVIDER`` is not set, ``CLIVER_SEARCH_PROVIDER`` is used
+for page fetching too when that provider supports fetch (``deepseek`` or
+``tavily``); fetch-specific variables override search-side values.
+
+A provider's conventional key variable (``DEEPSEEK_API_KEY``, ...) is used
+when no explicit key is set.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+
+from cliver_core.tool import CLIverTool
+from cliver_core.tools.web_fetch import make_web_fetch_tool
+from cliver_core.tools.web_search import make_web_search_tool
+from cliver_core.web import (
+    WEB_FETCH_PROVIDERS,
+    WEB_SEARCH_PROVIDERS,
+    WebProvider,
+    create_web_provider,
+    parse_web_timeout,
+)
+
+from cliver.config import CLIConfig, WebProviderConfig
+
+__all__ = ["build_web_tools"]
+
+
+def _resolve_provider(
+    section: WebProviderConfig | None,
+    capability: str,
+    env: Mapping[str, str],
+) -> WebProvider | None:
+    prefix = "CLIVER_FETCH" if capability == "fetch" else "CLIVER_SEARCH"
+    env_provider = env.get(f"{prefix}_PROVIDER", "").strip()
+    env_key = env.get(f"{prefix}_API_KEY", "").strip()
+    env_base_url = env.get(f"{prefix}_BASE_URL", "").strip()
+    env_timeout_raw = env.get(f"{prefix}_TIMEOUT", "").strip()
+
+    if env_provider:
+        # Environment selection replaces the config-file provider; reuse the
+        # file's key/base_url/timeout only when it selects the same provider.
+        same = section is not None and section.provider.lower() == env_provider.lower()
+        api_key = env_key or (section.api_key if same and section is not None else None)
+        base_url = env_base_url or (section.base_url if same and section is not None else "")
+        timeout = (
+            parse_web_timeout(env_timeout_raw, f"{prefix}_TIMEOUT")
+            if env_timeout_raw
+            else (section.timeout if same and section is not None else 30.0)
+        )
+        return create_web_provider(
+            env_provider,
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+            env=env,
+            capability=capability,
+        )
+
+    if capability == "fetch":
+        # No explicit fetch provider: fall back to CLIVER_SEARCH_PROVIDER when
+        # that provider supports fetch; fetch-specific vars still override the
+        # search-side values.
+        search_env_provider = env.get("CLIVER_SEARCH_PROVIDER", "").strip()
+        if search_env_provider:
+            normalized = search_env_provider.lower()
+            if normalized in WEB_SEARCH_PROVIDERS and normalized not in WEB_FETCH_PROVIDERS:
+                pass  # search-only provider cannot fetch; keep looking at config
+            else:
+                search_timeout_raw = env.get("CLIVER_SEARCH_TIMEOUT", "").strip()
+                timeout_raw = env_timeout_raw or search_timeout_raw
+                timeout_name = "CLIVER_FETCH_TIMEOUT" if env_timeout_raw else "CLIVER_SEARCH_TIMEOUT"
+                timeout = parse_web_timeout(timeout_raw, timeout_name) if timeout_raw else 30.0
+                return create_web_provider(
+                    search_env_provider,
+                    api_key=env_key or env.get("CLIVER_SEARCH_API_KEY", "").strip() or None,
+                    base_url=env_base_url or env.get("CLIVER_SEARCH_BASE_URL", "").strip(),
+                    timeout=timeout,
+                    env=env,
+                    capability="fetch",
+                )
+
+    if section is None:
+        return None
+
+    api_key = env_key or section.api_key
+    base_url = env_base_url or section.base_url
+    timeout = parse_web_timeout(env_timeout_raw, f"{prefix}_TIMEOUT") if env_timeout_raw else section.timeout
+    return create_web_provider(
+        section.provider,
+        api_key=api_key,
+        base_url=base_url,
+        timeout=timeout,
+        env=env,
+        capability=capability,
+    )
+
+
+def build_web_tools(config: CLIConfig, env: Mapping[str, str] | None = None) -> list[CLIverTool]:
+    """Return configured ``WebSearch`` / ``WebFetch`` tools (empty when unset)."""
+    values = os.environ if env is None else env
+    tools: list[CLIverTool] = []
+    search_provider = _resolve_provider(config.web_search, "search", values)
+    if search_provider is not None:
+        tools.append(make_web_search_tool(search_provider))
+    fetch_provider = _resolve_provider(config.web_fetch, "fetch", values)
+    if fetch_provider is not None:
+        tools.append(make_web_fetch_tool(fetch_provider))
+    return tools

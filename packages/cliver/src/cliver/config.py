@@ -51,7 +51,11 @@ Schema::
         "enabled": ["docs", "sqlite"],
         "disabled": ["experimental"]
       },
-      "selector": {"enabled": true, "min_tools": 20}
+      "selector": {"enabled": true, "min_tools": 20},
+      "web": {
+        "search": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"},
+        "fetch": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}
+      }
     }
 
 Every purpose takes an ordered list.  The first entry is the primary; the
@@ -73,6 +77,18 @@ user-level source, or list source IDs (``claude``, ``cursor``, ``gemini``,
 selected families, and ``mcp.shared_sources`` adds explicit JSON paths.
 Shared servers are normalized to cliver's schema and merged *below*
 cliver-owned definitions; nothing is read without one of these settings.
+
+``web.search`` and ``web.fetch`` configure search/fetch API providers for the
+``WebSearch`` and ``WebFetch`` tools.  Providers: ``deepseek`` (search + fetch),
+``tavily`` (search + fetch), ``brave``/``serper``/``bocha`` (search only).
+Each section takes ``provider``, optional ``api_key`` / ``api_key_env`` (else
+the provider's conventional variable such as ``DEEPSEEK_API_KEY``),
+``base_url``, and ``timeout`` seconds.  A shared provider block at the root of
+``web`` applies to both sections unless overridden; set a section to ``false``
+to disable it.  An omitted ``web.fetch`` reuses ``web.search`` when that
+provider supports fetching (``deepseek``/``tavily``); the environment follows
+the same rule: ``CLIVER_FETCH_PROVIDER`` defaults to ``CLIVER_SEARCH_PROVIDER``
+when unset.
 """
 
 from __future__ import annotations
@@ -91,6 +107,13 @@ from cliver_core.local import LocalSystemOneProvider, local_system_one
 from cliver_core.mcp import MCPClient, MCPDiscoveryProblem, MCPServerProvenance, discover_mcp_servers
 from cliver_core.presets import bailian_system_one, typesafe_system_one
 from cliver_core.provider.providers import API_KEY_ENV
+from cliver_core.web import (
+    WEB_FETCH_PROVIDERS,
+    WEB_PROVIDER_API_KEY_ENV,
+    WEB_SEARCH_PROVIDERS,
+    parse_web_timeout,
+    validate_web_provider,
+)
 
 from cliver.mcp_shared import SHARED_MCP_SOURCE_IDS, load_shared_mcp_servers
 from cliver.paths import get_config_dir
@@ -153,7 +176,8 @@ _SYSTEM_ONE_KEYS = {
     "max_len",
     "backend",
 }
-_TOP_LEVEL_KEYS = {"$schema", "models", "skills", "mcp", "selector"}
+_TOP_LEVEL_KEYS = {"$schema", "models", "skills", "mcp", "selector", "web"}
+_WEB_PROVIDER_KEYS = {"provider", "api_key", "api_key_env", "base_url", "timeout"}
 _VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 #: Selector config key → the environment variable ``selector_from_env`` reads.
@@ -176,9 +200,20 @@ __all__ = [
     "CONFIG_FILENAME",
     "DEFAULT_MCP_SOURCES",
     "MCPSelection",
+    "WebProviderConfig",
     "create_mcp_client",
     "load_config",
 ]
+
+
+@dataclass(frozen=True)
+class WebProviderConfig:
+    """Resolved web search/fetch provider settings (API key never shown in repr)."""
+
+    provider: str
+    api_key: str = field(default="", repr=False)
+    base_url: str = ""
+    timeout: float = 30.0
 
 
 @dataclass(frozen=True)
@@ -195,6 +230,8 @@ class CLIConfig:
     mcp_shared_project: bool = False
     mcp_shared_sources: tuple[Path, ...] = ()
     selector_env: dict[str, str] = field(default_factory=dict)
+    web_search: WebProviderConfig | None = None
+    web_fetch: WebProviderConfig | None = None
     paths: tuple[Path, ...] = ()
     config_dir: Path | None = None
 
@@ -446,6 +483,20 @@ def _merge_configs(user: Mapping[str, Any], project: Mapping[str, Any]) -> dict[
             current = merged.get("selector")
             current = current if isinstance(current, Mapping) else {}
             merged["selector"] = {**current, **value}
+        elif key == "web" and isinstance(value, Mapping):
+            current = merged.get("web")
+            current = current if isinstance(current, Mapping) else {}
+            merged_web = dict(current)
+            for web_key, web_value in value.items():
+                if (
+                    web_key in {"search", "fetch"}
+                    and isinstance(merged_web.get(web_key), Mapping)
+                    and isinstance(web_value, Mapping)
+                ):
+                    merged_web[web_key] = {**merged_web[web_key], **web_value}
+                else:
+                    merged_web[web_key] = web_value
+            merged["web"] = merged_web
         else:
             merged[key] = value
     return merged
@@ -507,6 +558,7 @@ def _build_config(
 
     selector_raw = _mapping(raw.get("selector"), "selector", origin)
     selector_env = _selector_env(selector_raw, origin)
+    web_search, web_fetch = _build_web(raw.get("web"), env, origin)
 
     return CLIConfig(
         models=models,
@@ -519,9 +571,118 @@ def _build_config(
         mcp_shared_project=mcp_shared_project,
         mcp_shared_sources=mcp_shared_sources,
         selector_env=selector_env,
+        web_search=web_search,
+        web_fetch=web_fetch,
         paths=paths,
         config_dir=config_dir,
     )
+
+
+def _build_web(
+    raw: Any, env: Mapping[str, str], origin: str
+) -> tuple[WebProviderConfig | None, WebProviderConfig | None]:
+    """Parse ``web.search`` / ``web.fetch`` with an optional shared root provider block."""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{origin}: web must be an object")
+    unknown = sorted(set(raw) - _WEB_PROVIDER_KEYS - {"search", "fetch"})
+    if unknown:
+        raise ValueError(
+            f"{origin}: unknown web key(s) {unknown}; allowed: {sorted(_WEB_PROVIDER_KEYS | {'search', 'fetch'})}"
+        )
+    shared = {key: value for key, value in raw.items() if key in _WEB_PROVIDER_KEYS}
+    shared_provider = ""
+    if shared:
+        provider_raw = shared.get("provider")
+        if not isinstance(provider_raw, str) or not provider_raw.strip():
+            raise ValueError(f"{origin}: web.provider is required when web provider fields are set")
+        shared_provider = provider_raw.strip().lower()
+
+    def build_section(section: str) -> WebProviderConfig | None:
+        capability = section
+        if section in raw:
+            value = raw[section]
+            if value is None or value is False:
+                return None
+            if value is True:
+                if not shared_provider:
+                    raise ValueError(f"{origin}: web.{section}=true requires a web.provider")
+                data = dict(shared)
+            elif isinstance(value, Mapping):
+                data = {**shared, **value}
+            else:
+                raise ValueError(f"{origin}: web.{section} must be an object, true, or false")
+            return _web_provider_config(data, env, f"{origin}: web.{section}", capability=capability)
+
+        if not shared_provider:
+            return None
+        # A root shorthand configures both capabilities when the provider supports them.
+        supported = WEB_FETCH_PROVIDERS if capability == "fetch" else WEB_SEARCH_PROVIDERS
+        if shared_provider not in supported:
+            return None
+        return _web_provider_config(dict(shared), env, f"{origin}: web", capability=capability)
+
+    search_config = build_section("search")
+    fetch_config = build_section("fetch")
+    if (
+        fetch_config is None
+        and "fetch" not in raw
+        and search_config is not None
+        and search_config.provider in WEB_FETCH_PROVIDERS
+    ):
+        # An omitted web.fetch reuses web.search when that provider can fetch;
+        # an explicit "fetch": false disables the fallback.
+        fetch_config = search_config
+    return search_config, fetch_config
+
+
+def _web_provider_config(
+    data: Mapping[str, Any],
+    env: Mapping[str, str],
+    where: str,
+    *,
+    capability: str,
+) -> WebProviderConfig:
+    unknown = sorted(set(data) - _WEB_PROVIDER_KEYS)
+    if unknown:
+        raise ValueError(f"{where}: unknown key(s) {unknown}; allowed: {sorted(_WEB_PROVIDER_KEYS)}")
+    provider_raw = data.get("provider")
+    if not isinstance(provider_raw, str) or not provider_raw.strip():
+        raise ValueError(f"{where}: 'provider' is required and must be a non-empty string")
+    supported = WEB_FETCH_PROVIDERS if capability == "fetch" else WEB_SEARCH_PROVIDERS
+    try:
+        provider = validate_web_provider(provider_raw, capability=capability)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from None
+    api_key = _resolve_web_api_key(data, env, provider, where)
+    base_url = _optional_text(data, "base_url", where)
+    timeout = parse_web_timeout(data.get("timeout"), f"{where}.timeout")
+    if provider not in supported:  # pragma: no cover - validate_web_provider covers this
+        raise ValueError(f"{where}: unsupported provider '{provider}'")
+    return WebProviderConfig(provider=provider, api_key=api_key, base_url=base_url, timeout=timeout)
+
+
+def _resolve_web_api_key(data: Mapping[str, Any], env: Mapping[str, str], provider: str, where: str) -> str:
+    if "api_key" in data:
+        value = data["api_key"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: api_key must be a non-empty string")
+        return value.strip()
+    name = data.get("api_key_env")
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{where}: api_key_env must be a non-empty environment variable name")
+        value = env.get(name)
+        if not value:
+            raise ValueError(f"{where}: api_key_env '{name}' is not set")
+        return value
+    for candidate in WEB_PROVIDER_API_KEY_ENV.get(provider, ()):
+        value = env.get(candidate)
+        if value:
+            return value
+    names = " or ".join(WEB_PROVIDER_API_KEY_ENV.get(provider, ())) or "an API key"
+    raise ValueError(f"{where}: no API key for provider '{provider}'; set api_key_env or {names}")
 
 
 def _build_models(raw: Any, env: Mapping[str, str], origin: str) -> dict[str, list[ModelBinding]]:

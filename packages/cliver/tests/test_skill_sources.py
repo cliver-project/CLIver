@@ -1,9 +1,8 @@
-"""The CLI's eight skill sources and their priority order."""
+"""The CLI's skill discovery sources and their priority order."""
 
 from pathlib import Path
 
 from cliver.skills import (
-    BUILTIN_SKILLS_DIR,
     SkillSource,
     create_skill_manager,
     default_skill_sources,
@@ -30,7 +29,6 @@ def test_sources_in_priority_order(tmp_path: Path) -> None:
     sources = default_skill_sources(config_dir=config_dir, cwd=cwd, home=home)
 
     assert [(source.label, source.path) for source in sources] == [
-        ("builtin", BUILTIN_SKILLS_DIR),
         ("global (cliver)", config_dir / "skills"),
         ("global (agents)", home / ".agents" / "skills"),
         ("global (.claude compat)", home / ".claude" / "skills"),
@@ -106,40 +104,7 @@ def test_qwen_overrides_other_project_sources(tmp_path: Path) -> None:
     assert manager.get_skill("shared").description == "from qwen"
 
 
-def test_project_skill_overrides_builtin(tmp_path: Path) -> None:
-    cwd = tmp_path / "project"
-    write_skill(cwd / ".cliver" / "skills", "brainstorm", "project brainstorm")
-
-    manager = create_skill_manager(
-        config_dir=tmp_path / "conf",
-        cwd=cwd,
-        home=tmp_path / "home",
-    )
-
-    assert manager.get_skill("brainstorm").description == "project brainstorm"
-
-
-def test_config_dir_defaults_to_cliver_conf_dir(tmp_path: Path, monkeypatch) -> None:
-    override = tmp_path / "conf"
-    monkeypatch.setenv("CLIVER_CONF_DIR", str(override))
-
-    sources = default_skill_sources(cwd=tmp_path / "project", home=tmp_path / "home")
-
-    assert sources[1].path == override / "skills"
-
-
-def test_builtin_skills_are_discovered(tmp_path: Path) -> None:
-    manager = create_skill_manager(
-        config_dir=tmp_path / "conf",
-        cwd=tmp_path / "project",
-        home=tmp_path / "home",
-    )
-
-    names = {skill.name for skill in manager.list_skills()}
-    assert {"brainstorm", "execute-plan", "wbs-planner", "write-plan"} <= names
-
-
-def test_missing_sources_are_ignored(tmp_path: Path) -> None:
+def test_no_builtin_skills_are_shipped(tmp_path: Path) -> None:
     sources = default_skill_sources(
         config_dir=tmp_path / "conf",
         cwd=tmp_path / "project",
@@ -151,8 +116,27 @@ def test_missing_sources_are_ignored(tmp_path: Path) -> None:
         home=tmp_path / "home",
     )
 
-    assert manager.list_skills()
-    assert {source_for_skill(skill, sources).label for skill in manager.list_skills()} == {"builtin"}
+    assert all(source.label != "builtin" for source in sources)
+    assert manager.list_skills() == []
+
+
+def test_config_dir_defaults_to_cliver_conf_dir(tmp_path: Path, monkeypatch) -> None:
+    override = tmp_path / "conf"
+    monkeypatch.setenv("CLIVER_CONF_DIR", str(override))
+
+    sources = default_skill_sources(cwd=tmp_path / "project", home=tmp_path / "home")
+
+    assert sources[0].path == override / "skills"
+
+
+def test_missing_sources_are_ignored(tmp_path: Path) -> None:
+    manager = create_skill_manager(
+        config_dir=tmp_path / "conf",
+        cwd=tmp_path / "project",
+        home=tmp_path / "home",
+    )
+
+    assert manager.list_skills() == []
 
 
 def test_source_labels_follow_the_winning_source(tmp_path: Path) -> None:

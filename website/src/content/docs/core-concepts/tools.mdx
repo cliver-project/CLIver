@@ -25,12 +25,14 @@ agent = AgentCore(bindings, builtin_tools=discover_builtin_tools())
 | `Grep` | file I/O | Regex content search with glob filters and line numbers |
 | `Bash` | shell | Run a shell command with a timeout and optional working directory |
 | `Exec` | code | Run a Python script in a subprocess and return stdout |
-| `WebFetch` | web | Fetch a URL as readable text, optionally saving it to a file |
+| `WebFetch` | web | Fetch a URL as readable text, optionally saving it to a file; falls back to a configured fetch API on failure |
 | `TodoRead` | session | Read the current todo list |
 | `TodoWrite` | session | Replace the current todo list |
 
 Each tool carries a permission category: `Read`, `LS`, `Grep`, `TodoRead`, and `TodoWrite` are
-`SAFE`; `Write`, `Bash`, `Exec`, and `WebFetch` are `ASK` by default. See
+`SAFE`; `Write`, `Bash`, `Exec`, and `WebFetch` are `ASK` by default. The CLI's API-backed
+`WebSearch` tool is built with `make_web_search_tool()` when `web.search` is configured and is
+`SAFE`. See
 [Permissions & Policy](../policy/) for the gate.
 
 ## Custom Tools

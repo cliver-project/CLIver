@@ -21,6 +21,56 @@ def drop_none(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
 
 
+def decode_output(data: bytes | bytearray | memoryview | None) -> str:
+    """Decode subprocess output bytes into text without losing them on Windows.
+
+    Python 3.15 enables UTF-8 mode by default, so ``subprocess.run(text=True)``
+    decodes with strict UTF-8.  On Chinese Windows, ``cmd.exe`` built-ins and
+    some console programs emit CP936/GBK instead, which makes the reader
+    thread raise ``UnicodeDecodeError`` and the captured stdout is lost.
+
+    Decoding is attempted strictly as UTF-8 first (including an optional
+    UTF-8 BOM), then per line as GB18030 (a superset of GBK/CP936), and
+    finally as UTF-8 with replacement characters.  Trying each line in turn
+    keeps output readable when UTF-8 and GBK lines are mixed, and line
+    endings are preserved.
+    """
+    if not data:
+        return ""
+    if isinstance(data, str):
+        return data
+    raw = bytes(data)
+
+    has_bom = raw.startswith(b"\xef\xbb\xbf")
+    try:
+        return raw.decode("utf-8-sig" if has_bom else "utf-8")
+    except UnicodeDecodeError:
+        pass
+    if has_bom:
+        raw = raw[3:]
+
+    decoded: list[str] = []
+    start = 0
+    while start < len(raw):
+        newline = raw.find(b"\n", start)
+        if newline == -1:
+            line = raw[start:]
+            start = len(raw)
+        else:
+            line = raw[start : newline + 1]
+            start = newline + 1
+        try:
+            decoded.append(line.decode("utf-8"))
+            continue
+        except UnicodeDecodeError:
+            pass
+        try:
+            decoded.append(line.decode("gb18030"))
+        except UnicodeDecodeError:
+            decoded.append(line.decode("utf-8", errors="replace"))
+    return "".join(decoded)
+
+
 def validate_client_options(timeout: Any, max_retries: Any) -> tuple[float | None, int | None]:
     """Normalize SDK-client options: positive finite seconds, non-negative int retries.
 

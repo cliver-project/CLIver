@@ -138,7 +138,7 @@ packages/cliver-core/        # Embeddable agent library (published to PyPI)
 packages/cliver/             # CLI application built on cliver-core
 ├── src/cliver/
 │   ├── paths.py             # Config-directory resolution
-│   └── skills/              # Eight-source discovery + four builtin skills
+│   └── skills/              # User/project skill discovery sources
 └── tests/                   # App test suite
 
 website/                     # Documentation site (Astro 5 + Starlight)
@@ -155,7 +155,7 @@ pyproject.toml               # uv workspace + shared tooling config
 - **tool.py / tools/**: Tool abstraction, registry, and the nine builtin tools
 - **skill.py / skill_tools.py**: Skill parsing, model-driven discovery, and activation
 - **policy.py**: Opt-in permission gates and execution scopes
-- **packages/cliver/src/cliver/skills/**: The CLI's eight-source skill discovery
+- **packages/cliver/src/cliver/skills/**: The CLI's skill discovery
 
 ## Testing
 

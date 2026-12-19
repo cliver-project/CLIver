@@ -9,7 +9,7 @@ runs exactly as it would without policy.
 
 Every tool carries a category: `SAFE` or `ASK`. Read-only builtins (`Read`, `LS`, `Grep`,
 `TodoRead`, `TodoWrite`) are `SAFE`; mutating ones (`Write`, `Bash`, `Exec`, `WebFetch`) are
-`ASK` by default.
+`ASK` by default. The CLI's configured `WebSearch` tool is `SAFE`.
 
 An application-supplied async callback decides `ASK` tools:
 

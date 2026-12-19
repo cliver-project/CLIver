@@ -38,7 +38,14 @@ def test_load_environment_needs_no_dotenv_package(tmp_path):
         """
     )
 
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
 
     assert result.returncode == 0, result.stderr
     assert "OK" in result.stdout

@@ -8,6 +8,7 @@ from typing import Optional
 
 from cliver_core.policy import pinned_cwd, scope_violation
 from cliver_core.tool import tool
+from cliver_core.util import decode_output
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +22,11 @@ def _rg_search(pattern: str, path: str, glob: Optional[str], limit: int) -> str:
         cmd.extend(["--glob", glob])
     cmd.extend(["--", pattern, path])
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(cmd, capture_output=True, timeout=30)
+    stdout = decode_output(result.stdout)
 
     if result.returncode == 0:
-        lines = result.stdout.strip().split("\n")
+        lines = stdout.strip().split("\n")
         if len(lines) >= limit:
             return "\n".join(lines[:limit]) + f"\n\n--- Results limited to {limit} matches ---"
         return "\n".join(lines) if lines[0] else "No matches found."
@@ -108,6 +110,11 @@ def grep_search(
         glob: Glob pattern to filter files (e.g. "*.py", "*.{ts,tsx}").
         limit: Limit output to first N matching lines. Defaults to 100.
     """
+    if not isinstance(pattern, str):
+        return [{"error": f"pattern must be a string (got {pattern!r})"}]
+    if not isinstance(path, str):
+        return [{"error": f"path must be a string (got {path!r})"}]
+
     pin = pinned_cwd()
     if pin is not None and not os.path.isabs(path):
         path = str(pin / path)
