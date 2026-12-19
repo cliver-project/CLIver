@@ -610,3 +610,27 @@ async def test_read_skill_file_name_is_reserved_when_dispatch_is_on():
 
     with pytest.raises(ValueError, match="reserved for skill dispatch"):
         await agent.chat("hi")
+
+
+async def test_stream_skill_pins_instructions_and_disables_dispatch():
+    agent = _agent(
+        skill_manager=_manager(),
+        builtin_tools=[_make_tool("Read"), _make_tool("WebSearch")],
+    )
+    captured: dict = {}
+
+    async def fake_stream_loop(messages, tools, options, max_iterations, **kwargs):
+        captured["messages"] = messages
+        captured["tools"] = tools
+        captured["max_iterations"] = max_iterations
+        yield CLIverMessageChunk(content="ok")
+
+    agent._run_stream_loop = fake_stream_loop  # type: ignore[method-assign]
+    chunks = [chunk async for chunk in agent.stream_skill("test-code-review", "review please")]
+
+    assert "".join(chunk.content or "" for chunk in chunks) == "ok"
+    assert captured["max_iterations"] == 50
+    system = _system(captured)
+    assert "# Active skill: test-code-review" in system
+    assert "## Skills" not in system
+    assert _tool_names(captured) == ["Read", "WebSearch"]

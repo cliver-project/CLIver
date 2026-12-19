@@ -35,6 +35,39 @@ def validate_client_options(timeout: Any, max_retries: Any) -> tuple[float | Non
     )
 
 
+def exception_detail(exc: BaseException) -> str:
+    """Human-readable detail for an exception, unwrapping exception groups.
+
+    ``anyio`` task groups (used by the MCP SDK) wrap the real failure in an
+    ``ExceptionGroup`` whose ``str()`` is only "unhandled errors in a
+    TaskGroup (1 sub-exception)".  This flattens every group into the leaf
+    messages (deduplicated, in order) so callers and logs show the cause.
+    Groups are recognized structurally via their ``exceptions`` attribute so
+    the helper works on Python 3.10's ``exceptiongroup`` backport too.
+    """
+    messages: list[str] = []
+
+    def walk(err: BaseException) -> None:
+        children = getattr(err, "exceptions", None)
+        if isinstance(children, (list, tuple)) and children:
+            for child in children:
+                if isinstance(child, BaseException):
+                    walk(child)
+            return
+        text = str(err).strip()
+        if not text:
+            cause = err.__cause__ or err.__context__
+            if cause is not None and cause is not err:
+                text = str(cause).strip()
+        if not text:
+            text = type(err).__name__
+        if text not in messages:
+            messages.append(text)
+
+    walk(exc)
+    return "; ".join(messages) or type(exc).__name__
+
+
 # -- Timezone utilities -------------------------------------------------------
 
 _configured_tz: ZoneInfo | None = None

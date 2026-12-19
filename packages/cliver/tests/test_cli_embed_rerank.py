@@ -43,13 +43,15 @@ class FakeAgent:
         self.calls: list[tuple[str, str]] = []
         self.closed = False
 
-    async def chat(self, prompt: str, **kwargs):
-        self.calls.append(("chat", prompt))
-        return SimpleNamespace(message=SimpleNamespace(content=self.content))
+    async def stream(self, prompt: str, **kwargs):
+        self.calls.append(("stream", prompt))
+        if self.content:
+            yield SimpleNamespace(content=self.content)
 
-    async def run_skill(self, name: str, prompt: str, **kwargs):
-        self.calls.append(("run_skill", f"{name}:{prompt}"))
-        return SimpleNamespace(message=SimpleNamespace(content=self.content))
+    async def stream_skill(self, name: str, prompt: str, **kwargs):
+        self.calls.append(("stream_skill", f"{name}:{prompt}"))
+        if self.content:
+            yield SimpleNamespace(content=self.content)
 
     async def aclose(self) -> None:
         self.closed = True
@@ -316,7 +318,7 @@ def test_chat_still_escapes_a_prompt_that_starts_with_embed(monkeypatch, capsys)
 
     assert cli.main(["chat", "embed", "hello", "--yes"]) == 0
 
-    assert fake.calls == [("chat", "embed hello")]
+    assert fake.calls == [("stream", "embed hello")]
     assert "the answer" in capsys.readouterr().out
 
 

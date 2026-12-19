@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
 
+from cliver_core.util import exception_detail
+
 from cliver.config import CLIConfig, MCPSelection
 from cliver.skills import create_skill_manager, default_skill_sources, source_for_skill
 
@@ -166,7 +168,7 @@ async def attach_tools(selection: MCPSelection, entries: list[ServerEntry]) -> l
         try:
             await client.start()
         except Exception as exc:
-            message = str(exc) or exc.__class__.__name__
+            message = exception_detail(exc)
             return [replace(entry, tools=None, error=message) for entry in entries]
         errors = getattr(client, "start_errors", {}) or {}
         results = []
@@ -178,7 +180,7 @@ async def attach_tools(selection: MCPSelection, entries: list[ServerEntry]) -> l
             try:
                 tools = await client.get_tools([entry.name])
             except Exception as exc:
-                results.append(replace(entry, tools=None, error=str(exc) or exc.__class__.__name__))
+                results.append(replace(entry, tools=None, error=exception_detail(exc)))
                 continue
             prefix = f"mcp__{entry.name}__"
             results.append(

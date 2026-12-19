@@ -33,6 +33,7 @@ from cliver_core.mcp.discovery import (
     discover_mcp_servers,
 )
 from cliver_core.tool import CLIverTool
+from cliver_core.util import exception_detail
 
 __all__ = [
     "MCPClient",
@@ -144,8 +145,9 @@ class MCPClient:
             self._started = True
             for name, result in zip(names, results, strict=False):
                 if isinstance(result, Exception):
-                    self._start_errors[name] = str(result) or result.__class__.__name__
-                    logger.warning("MCP server '%s' failed to start: %s", name, result)
+                    detail = exception_detail(result)
+                    self._start_errors[name] = detail
+                    logger.warning("MCP server '%s' failed to start: %s", name, detail)
                 else:
                     error = getattr(self._adapters[name], "start_error", None)
                     if error:

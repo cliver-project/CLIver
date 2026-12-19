@@ -30,6 +30,7 @@ from mcp.client.streamable_http import streamable_http_client
 from cliver_core.mcp.pool import SessionPool
 from cliver_core.timeouts import timeout_after
 from cliver_core.tool import CLIverTool
+from cliver_core.util import exception_detail
 
 logger = logging.getLogger(__name__)
 
@@ -219,8 +220,9 @@ class MCPServerAdapter(ABC):
             self._start_error = None
             logger.info("MCP server '%s': %d tools discovered (protocol %s)", self.name, len(self._tools), protocol)
         except Exception as exc:
-            self._start_error = str(exc) or exc.__class__.__name__
-            logger.warning("MCP server '%s' failed to start: %s", self.name, exc)
+            detail = exception_detail(exc)
+            self._start_error = detail
+            logger.warning("MCP server '%s' failed to start: %s", self.name, detail)
             logger.debug("MCP server '%s' start failure detail", self.name, exc_info=True)
 
     @property
@@ -294,21 +296,21 @@ class MCPServerAdapter(ABC):
                 result = await client.call_tool(tool_name, args)
             return self._format_result(result, tool_name)
         except Exception as exc:
-            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exc}"}]
+            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exception_detail(exc)}"}]
 
     async def _call_tool_pooled(self, tool_name: str, args: dict[str, Any]) -> list[dict]:
         pool = self._ensure_pool()
         try:
             session = await pool.acquire()
         except Exception as exc:
-            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exc}"}]
+            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exception_detail(exc)}"}]
         ok = False
         try:
             result = await session.call_tool(tool_name, args)
             ok = True
             return self._format_result(result, tool_name)
         except Exception as exc:
-            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exc}"}]
+            return [{"error": f"MCP tool '{tool_name}' on server '{self.name}' failed: {exception_detail(exc)}"}]
         finally:
             await pool.release(session, ok=ok)
 
@@ -325,7 +327,7 @@ class MCPServerAdapter(ABC):
                 prompts = await self._list_all(client, "list_prompts", "prompts")
             return [{"prompts": [_dump(prompt) for prompt in prompts]}]
         except Exception as exc:
-            return [{"error": f"MCP server '{self.name}' failed to list prompts: {exc}"}]
+            return [{"error": f"MCP server '{self.name}' failed to list prompts: {exception_detail(exc)}"}]
 
     async def get_prompt(self, name: str, arguments: dict[str, str] | None = None) -> list[dict]:
         """Render a prompt (prompts take arguments for dynamic responses)."""
@@ -334,7 +336,7 @@ class MCPServerAdapter(ABC):
                 result = await client.get_prompt(name, arguments)
             return [_dump(result)]
         except Exception as exc:
-            return [{"error": f"MCP prompt '{name}' on server '{self.name}' failed: {exc}"}]
+            return [{"error": f"MCP prompt '{name}' on server '{self.name}' failed: {exception_detail(exc)}"}]
 
     async def list_resources(self) -> list[dict]:
         """List this server's resources — full records, descriptions included."""
@@ -343,7 +345,7 @@ class MCPServerAdapter(ABC):
                 resources = await self._list_all(client, "list_resources", "resources")
             return [{"resources": [_dump(resource) for resource in resources]}]
         except Exception as exc:
-            return [{"error": f"MCP server '{self.name}' failed to list resources: {exc}"}]
+            return [{"error": f"MCP server '{self.name}' failed to list resources: {exception_detail(exc)}"}]
 
     async def read_resource(self, uri: str) -> list[dict]:
         """Read one resource by URI (text or base64-encoded blob)."""
@@ -352,7 +354,7 @@ class MCPServerAdapter(ABC):
                 result = await client.read_resource(uri)
             return [{"contents": [_dump(contents) for contents in result.contents]}]
         except Exception as exc:
-            return [{"error": f"MCP resource '{uri}' on server '{self.name}' failed: {exc}"}]
+            return [{"error": f"MCP resource '{uri}' on server '{self.name}' failed: {exception_detail(exc)}"}]
 
     @property
     def tools(self) -> list[CLIverTool]:

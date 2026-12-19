@@ -18,21 +18,34 @@ PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDw
 
 
 class FakeAgent:
-    def __init__(self, content: str = "answer", *, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        content: str = "answer",
+        *,
+        error: Exception | None = None,
+        chunks: list[str] | None = None,
+    ) -> None:
         self.content = content
         self.error = error
+        self.chunks = list(chunks) if chunks is not None else ([content] if content else [])
         self.calls: list[tuple[str, str]] = []
         self.closed = False
 
-    async def chat(self, prompt: str, **kwargs):
-        self.calls.append(("chat", prompt))
+    async def _stream(self):
         if self.error is not None:
             raise self.error
-        return SimpleNamespace(message=SimpleNamespace(content=self.content))
+        for text in self.chunks:
+            yield SimpleNamespace(content=text)
 
-    async def run_skill(self, name: str, prompt: str, **kwargs):
-        self.calls.append(("run_skill", f"{name}:{prompt}"))
-        return SimpleNamespace(message=SimpleNamespace(content=self.content))
+    async def stream(self, prompt: str, **kwargs):
+        self.calls.append(("stream", prompt))
+        async for chunk in self._stream():
+            yield chunk
+
+    async def stream_skill(self, name: str, prompt: str, **kwargs):
+        self.calls.append(("stream_skill", f"{name}:{prompt}"))
+        async for chunk in self._stream():
+            yield chunk
 
     async def aclose(self) -> None:
         self.closed = True
@@ -197,10 +210,19 @@ def test_main_prints_chat_response(monkeypatch, capsys):
 
     assert cli.main(["hello", "--yes"]) == 0
 
-    assert fake.calls == [("chat", "hello")]
+    assert fake.calls == [("stream", "hello")]
     assert fake.closed is True
     captured = capsys.readouterr()
     assert "the answer" in captured.out
+
+
+def test_main_streams_all_response_chunks(monkeypatch, capsys):
+    fake = FakeAgent(chunks=["working... ", "final answer"])
+    patch_agent(monkeypatch, fake)
+
+    assert cli.main(["hello", "--yes"]) == 0
+
+    assert capsys.readouterr().out == "working... final answer\n"
 
 
 def test_main_uses_run_skill_when_requested(monkeypatch, capsys):
@@ -209,7 +231,7 @@ def test_main_uses_run_skill_when_requested(monkeypatch, capsys):
 
     assert cli.main(["hello", "--skill", "write-plan", "--yes"]) == 0
 
-    assert fake.calls == [("run_skill", "write-plan:hello")]
+    assert fake.calls == [("stream_skill", "write-plan:hello")]
     assert "skill answer" in capsys.readouterr().out
 
 
@@ -220,7 +242,7 @@ def test_main_reads_piped_stdin(monkeypatch, capsys):
 
     assert cli.main(["--yes"]) == 0
 
-    assert fake.calls == [("chat", "from stdin")]
+    assert fake.calls == [("stream", "from stdin")]
 
 
 def test_main_starts_the_repl_when_interactive_without_a_prompt(monkeypatch):
@@ -240,7 +262,7 @@ def test_main_starts_the_repl_when_interactive_without_a_prompt(monkeypatch):
     assert cli.main(["--yes"]) == 0
 
     assert captured["agent"] is fake
-    assert captured["max_iterations"] == 50
+    assert captured["max_iterations"] is None
     assert captured["config_hint"].endswith("config.json")
     assert fake.closed is True
 
@@ -507,7 +529,7 @@ def test_main_chat_escapes_prompts_that_begin_with_a_command_word(monkeypatch, c
 
     assert cli.main(["chat", "image", "a", "dog", "--yes"]) == 0
 
-    assert fake.calls == [("chat", "image a dog")]
+    assert fake.calls == [("stream", "image a dog")]
     assert "the answer" in capsys.readouterr().out
 
 
@@ -518,7 +540,7 @@ def test_main_keeps_a_quoted_prompt_that_starts_with_a_command_word(monkeypatch)
     # The subcommand word must be its own argument: one quoted prompt stays chat.
     assert cli.main(["image classification is hard", "--yes"]) == 0
 
-    assert fake.calls == [("chat", "image classification is hard")]
+    assert fake.calls == [("stream", "image classification is hard")]
 
 
 def test_main_asr_prints_the_transcript_with_the_language_hint(monkeypatch, tmp_path, capsys):

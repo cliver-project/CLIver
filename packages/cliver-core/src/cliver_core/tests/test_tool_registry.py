@@ -99,3 +99,87 @@ def test_discover_builtin_tools_delegates_to_the_tools_package() -> None:
     discovered = discover_builtin_tools()
     assert [tool.name for tool in discovered] == [tool.name for tool in tools_discover()]
     assert len(discovered) == 9
+
+
+# ── Schema generation and argument coercion ──────────────────
+
+
+def test_optional_and_union_annotations_map_to_their_inner_schema():
+    from typing import Optional
+
+    from cliver_core.tool import _is_optional, _python_type_to_json_schema
+
+    assert _python_type_to_json_schema(Optional[int]) == {"type": "integer"}
+    assert _python_type_to_json_schema(Optional[list[str]]) == {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    assert _python_type_to_json_schema(int | None) == {"type": "integer"}
+    assert _python_type_to_json_schema(list[dict]) == {"type": "array", "items": {"type": "object"}}
+    assert _python_type_to_json_schema(dict) == {"type": "object"}
+    assert _is_optional(Optional[int])
+    assert _is_optional(int | None)
+    assert not _is_optional(int)
+
+
+def test_builtin_optional_parameters_advertise_their_real_types():
+    from cliver_core.tools import discover_builtin_tools
+
+    tools = {tool.name: tool for tool in discover_builtin_tools()}
+
+    assert tools["Read"].parameters["properties"]["offset"] == {"type": "integer"}
+    assert tools["Read"].parameters["properties"]["limit"] == {"type": "integer"}
+    assert tools["Bash"].parameters["properties"]["timeout"] == {"type": "integer"}
+    assert tools["Exec"].parameters["properties"]["timeout"] == {"type": "integer"}
+    assert tools["Grep"].parameters["properties"]["limit"] == {"type": "integer"}
+    assert tools["LS"].parameters["properties"]["ignore"] == {"type": "array", "items": {"type": "string"}}
+    assert tools["TodoWrite"].parameters["properties"]["todos"] == {
+        "type": "array",
+        "items": {"type": "object"},
+    }
+
+
+def test_coerce_args_parses_model_style_integer_and_array_strings():
+    from cliver_core.tool import _coerce_args
+
+    parameters = {
+        "type": "object",
+        "properties": {
+            "offset": {"type": "integer"},
+            "limit": {"type": "integer"},
+            "ignore": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+
+    coerced = _coerce_args(parameters, {"offset": "1,000", "limit": "50.0", "ignore": '["*.pyc"]'})
+
+    assert coerced == {"offset": 1000, "limit": 50, "ignore": ["*.pyc"]}
+
+
+def test_coerce_args_keeps_unparseable_values_for_tool_validation():
+    from cliver_core.tool import _coerce_args
+
+    parameters = {"type": "object", "properties": {"offset": {"type": "integer"}}}
+
+    assert _coerce_args(parameters, {"offset": "abc"}) == {"offset": "abc"}
+
+
+def test_read_tool_returns_clear_errors_for_invalid_offset_and_limit(tmp_path):
+    from cliver_core.tools.read_file import read_file
+
+    path = tmp_path / "sample.txt"
+    path.write_text("line one\nline two\nline three\n", encoding="utf-8")
+
+    for kwargs in (
+        {"offset": "abc"},
+        {"limit": "abc"},
+        {"offset": "100-200", "limit": "300-400"},
+        {"offset": -1},
+        {"limit": 0},
+    ):
+        result = read_file.execute(file_path=str(path), **kwargs)
+        assert "error" in result[0], kwargs
+
+    sliced = read_file.execute(file_path=str(path), offset="1", limit="1.0")
+    assert "line two" in sliced[0]["text"]
+    assert "line three" not in sliced[0]["text"]

@@ -75,8 +75,10 @@ def list_directory(path: str = ".", ignore: Optional[list[str]] = None) -> list[
         # Load .gitignore patterns if present
         gitignore_patterns = _load_gitignore(abs_path)
         all_ignore = list(gitignore_patterns)
-        if ignore:
-            all_ignore.extend(ignore)
+        if isinstance(ignore, str):
+            all_ignore.append(ignore)
+        elif ignore:
+            all_ignore.extend(str(pattern) for pattern in ignore)
 
         results = []
         for entry in entries:

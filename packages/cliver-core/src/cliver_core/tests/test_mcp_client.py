@@ -9,11 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 
 import pytest
 
 from cliver_core.mcp import MCPClient
 from cliver_core.tool import CLIverTool
+
+
+def _group(message: str, exceptions: list[BaseException]) -> BaseException:
+    if sys.version_info >= (3, 11):
+        import builtins
+
+        return builtins.BaseExceptionGroup(message, exceptions)
+    from exceptiongroup import BaseExceptionGroup as _BackportGroup
+
+    return _BackportGroup(message, exceptions)
 
 
 class StubAdapter:
@@ -30,7 +41,10 @@ class StubAdapter:
         StubAdapter.instances.append(self)
 
     async def start(self) -> None:
-        if self.config.get("fail_start"):
+        failure = self.config.get("fail_start")
+        if isinstance(failure, BaseException):
+            raise failure
+        if failure:
             raise RuntimeError("boom")
         self.started += 1
 
@@ -303,6 +317,27 @@ async def test_start_errors_are_recorded_per_server(stub):
     assert client.start_errors == {"broken": "boom"}
 
     await client.close()
+
+
+async def test_start_error_unwraps_exception_groups(stub):
+    client = MCPClient(
+        {"amap": {"fail_start": _group("unhandled errors in a TaskGroup", [ConnectionError("connect failed")])}}
+    )
+
+    await client.start()
+
+    assert client.start_errors == {"amap": "connect failed"}
+
+    await client.close()
+
+
+def test_exception_detail_flattens_nested_groups():
+    from cliver_core.util import exception_detail
+
+    nested = _group("outer", [_group("inner", [RuntimeError("boom"), ConnectionError("down")])])
+
+    assert exception_detail(nested) == "boom; down"
+    assert exception_detail(RuntimeError("plain")) == "plain"
 
 
 async def test_start_errors_empty_when_every_server_starts(stub):

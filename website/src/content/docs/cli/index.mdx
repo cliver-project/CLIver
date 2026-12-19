@@ -27,6 +27,11 @@ uv run cliver --yes "Read packages/cliver-core/pyproject.toml and list its depen
 uv run cliver --skill live-check --cwd ~/projects/demo "Run the live check."
 ```
 
+One-shot runs stream the assistant's text to stdout as the agent works, so intermediate
+progress and the final answer are both visible; tool activity (name, arguments, duration, a
+short result summary, and any tool error) is printed to stderr. The agent loop runs until a
+final answer by default — pass `--max-iterations N` to cap it.
+
 Safe tools (`Read`, `LS`, `Grep`, `TodoRead`, `TodoWrite`) run without approval. ASK tools
 (`Write`, `Bash`, `Exec`, `WebFetch`) go through the SAFE/ASK gate: the CLI prompts on an
 interactive terminal and denies them in a non-interactive session unless `--yes` is passed.
@@ -207,7 +212,8 @@ needs a non-empty key; for a local server that needs no auth, set `CLIVER_API_KE
 placeholder value.
 
 Use `--provider` for a brand with a default endpoint, or `--base-url` for anything else
-(Ollama, vLLM, a gateway). `--max-iterations` bounds the agent loop (default 50).
+(Ollama, vLLM, a gateway). `--max-iterations` bounds the agent loop; by default there is no
+iteration cap, so the run continues until the model gives a final answer.
 
 `CLIVER_BASE_URL` does not imply a protocol: `CLIVER_PROTOCOL` defaults to `openai`. When you
 point at an Anthropic-compatible path — for example DeepSeek's `https://api.deepseek.com/anthropic`

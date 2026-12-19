@@ -124,7 +124,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         help="JSON configuration file (default: {config_dir}/config.json plus <cwd>/.cliver/config.json)",
     )
-    parser.add_argument("--max-iterations", type=int, default=50)
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        default=None,
+        help="maximum agent loop iterations (default: no limit; runs until a final answer)",
+    )
     parser.add_argument(
         "-y",
         "--yes",
@@ -152,6 +157,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.tools and listing_command != "mcp":
         parser.error("--tools only applies to the mcp command")
+    if args.max_iterations is not None and args.max_iterations <= 0:
+        parser.error("--max-iterations must be a positive integer")
 
     prompt = ""
     interactive = False
@@ -246,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                 ),
             )
 
-        response = asyncio.run(
+        asyncio.run(
             _run(agent, prompt, args.skill, args.max_iterations, system_one_binding, mcp.client),
         )
     except ProviderError as exc:
@@ -259,9 +266,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{parser.prog}: interrupted", file=sys.stderr)
         return 130
 
-    content = response.message.content or ""
-    if content:
-        print(content)
     return 0
 
 
@@ -621,22 +625,44 @@ async def _run(
     agent,
     prompt: str,
     skill: str | None,
-    max_iterations: int,
+    max_iterations: int | None,
     system_one_binding=None,
     mcp_client=None,
-):
+) -> None:
+    """Stream one shot's assistant text to stdout and close the agent afterwards."""
+    stream = None
+    wrote = False
+    last_char = ""
     try:
         if skill:
-            return await agent.run_skill(skill, prompt, max_iterations=max_iterations)
-        return await agent.chat(prompt, max_iterations=max_iterations)
+            stream = agent.stream_skill(skill, prompt, max_iterations=max_iterations)
+        else:
+            stream = agent.stream(prompt, max_iterations=max_iterations)
+        async for chunk in stream:
+            content = chunk.content or ""
+            if content:
+                sys.stdout.write(content)
+                sys.stdout.flush()
+                wrote = True
+                last_char = content[-1]
+        if wrote and last_char != "\n":
+            sys.stdout.write("\n")
+            sys.stdout.flush()
     finally:
+        if stream is not None:
+            aclose = getattr(stream, "aclose", None)
+            if aclose is not None:
+                try:
+                    await aclose()
+                except asyncio.CancelledError:
+                    pass
         await _close_agent(agent, system_one_binding, mcp_client)
 
 
 async def _run_repl(
     agent,
     binding,
-    max_iterations: int,
+    max_iterations: int | None,
     system_one_binding=None,
     mcp_client=None,
     config_hint: str = "",

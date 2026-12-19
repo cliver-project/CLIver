@@ -211,3 +211,47 @@ async def test_permission_callback_confirms_interactively(monkeypatch):
     decision = await callback(ToolCallContext(tool_name="Write", args={}, server=None, category=ToolCategory.ASK))
 
     assert decision.action is DecisionAction.ALLOW
+
+
+async def test_event_logger_reports_tool_arguments_results_and_errors():
+    import io
+
+    from cliver_core.events import ToolEvent, ToolEventType
+
+    stream = io.StringIO()
+    log = app.make_event_logger(stream)
+
+    await log(
+        ToolEvent(
+            event=ToolEventType.START,
+            tool_name="Read",
+            tool_call_id="1",
+            args={"file_path": "a.txt", "offset": "2"},
+        )
+    )
+    await log(
+        ToolEvent(
+            event=ToolEventType.END,
+            tool_name="Read",
+            tool_call_id="1",
+            result="     3\tline",
+            duration_ms=4,
+        )
+    )
+    await log(ToolEvent(event=ToolEventType.START, tool_name="Bash", tool_call_id="2", args={"command": "false"}))
+    await log(
+        ToolEvent(
+            event=ToolEventType.END,
+            tool_name="Bash",
+            tool_call_id="2",
+            result="Error: boom",
+            duration_ms=7,
+        )
+    )
+
+    assert stream.getvalue().splitlines() == [
+        '[tool] Read {"file_path":"a.txt","offset":"2"} ...',
+        "[tool] Read done (4 ms): 3 line",
+        '[tool] Bash {"command":"false"} ...',
+        "[tool] Bash failed: boom (7 ms)",
+    ]

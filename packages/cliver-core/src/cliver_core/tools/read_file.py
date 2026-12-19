@@ -49,6 +49,35 @@ def _is_sensitive_file(file_path: str) -> bool:
     return bool(_SENSITIVE_RE.search(basename))
 
 
+def _line_arg(value: object, name: str, *, default: int, minimum: int = 0) -> int:
+    """Parse an integer offset/limit argument, with a clear error on bad input."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer >= {minimum} (got {value!r})")
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float) and value.is_integer():
+        number = int(value)
+    elif isinstance(value, str):
+        text = value.strip().replace(",", "")
+        try:
+            number = int(text)
+        except ValueError:
+            try:
+                parsed = float(text)
+            except ValueError:
+                raise ValueError(f"{name} must be an integer >= {minimum} (got {value!r})") from None
+            if not parsed.is_integer():
+                raise ValueError(f"{name} must be an integer >= {minimum} (got {value!r})") from None
+            number = int(parsed)
+    else:
+        raise ValueError(f"{name} must be an integer >= {minimum} (got {value!r})")
+    if number < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum} (got {value!r})")
+    return number
+
+
 @tool(
     name="Read",
     description=(
@@ -70,6 +99,12 @@ def read_file(
     indicates if truncation occurred and provides details on how to
     read more using offset/limit.
     """
+    try:
+        start = _line_arg(offset, "offset", default=0)
+        max_lines = _line_arg(limit, "limit", default=DEFAULT_MAX_LINES, minimum=1)
+    except ValueError as exc:
+        return [{"error": str(exc)}]
+
     try:
         pin = pinned_cwd()
         if pin is not None and not os.path.isabs(file_path):
@@ -93,8 +128,6 @@ def read_file(
             all_lines = f.readlines()
 
         total_lines = len(all_lines)
-        start = offset if offset is not None else 0
-        max_lines = limit if limit is not None else DEFAULT_MAX_LINES
         end = min(start + max_lines, total_lines)
         selected = all_lines[start:end]
 
@@ -116,5 +149,5 @@ def read_file(
 
         return [{"text": result}]
     except Exception as e:
-        logger.error(f"Error reading file {file_path}: {e}")
+        logger.debug("Error reading file %s", file_path, exc_info=True)
         return [{"error": f"Error reading file: {e}"}]

@@ -12,6 +12,7 @@ next binding mounted for the same purpose.
 
 import asyncio
 import inspect
+import itertools
 import logging
 import math
 import time
@@ -129,6 +130,15 @@ def _validate_context_compactor(name: str, value: ContextCompactor | None) -> Co
     return value
 
 
+def _validate_max_iterations(value: int | None) -> int | None:
+    """``None`` means run until the model gives a final answer (no cap)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError("max_iterations must be a positive integer or None")
+    return value
+
+
 @dataclass
 class _PreparedRun:
     """Per-call preamble output shared by ``chat()`` and ``stream()``."""
@@ -140,6 +150,15 @@ class _PreparedRun:
     parallel_tool_calls: bool
     tool_timeout: float | None
     skill_state: SkillRunState | None
+
+
+@dataclass
+class _PreparedSkill:
+    """The skill-pinning preamble shared by ``run_skill()`` and ``stream_skill()``."""
+
+    system_prompt: str | None
+    tool_filter: Callable[[CLIverTool], bool] | None
+    execution_policy: ExecutionPolicy | None
 
 
 # App seam: narrow the tools advertised for a call to the candidates relevant
@@ -301,7 +320,7 @@ class AgentCore:
         mcp_servers: list[str] | None = None,
         tool_filter: Callable[[CLIverTool], bool] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -374,6 +393,7 @@ class AgentCore:
         string.  ``request_id`` stays the per-model-call id.
         """
         self._ensure_open()
+        max_iterations = _validate_max_iterations(max_iterations)
         run_id = resolve_run_id(run_id)
         timeout = self._effective_run_timeout(run_timeout)
         compactor = self._effective_context_compactor(context_compactor)
@@ -411,7 +431,7 @@ class AgentCore:
         mcp_servers: list[str] | None = None,
         tool_filter: Callable[[CLIverTool], bool] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -459,7 +479,7 @@ class AgentCore:
         mcp_servers: list[str] | None = None,
         tool_filter: Callable[[CLIverTool], bool] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -490,6 +510,7 @@ class AgentCore:
         raised.
         """
         self._ensure_open()
+        max_iterations = _validate_max_iterations(max_iterations)
         run_id = resolve_run_id(run_id)
         timeout = self._effective_run_timeout(run_timeout)
         compactor = self._effective_context_compactor(context_compactor)
@@ -511,6 +532,20 @@ class AgentCore:
             on_event=on_event,
             run_id=run_id,
         )
+        guarded = self._stream_with_deadline(inner, timeout, run_id)
+        try:
+            async for chunk in guarded:
+                yield chunk
+        finally:
+            await guarded.aclose()
+
+    async def _stream_with_deadline(
+        self,
+        inner: AsyncIterator[CLIverMessageChunk],
+        timeout: float | None,
+        run_id: str | None,
+    ) -> AsyncIterator[CLIverMessageChunk]:
+        """Apply the run's wall-clock budget to a streaming iterator."""
         try:
             if timeout is None:
                 async for chunk in inner:
@@ -543,7 +578,7 @@ class AgentCore:
         mcp_servers: list[str] | None = None,
         tool_filter: Callable[[CLIverTool], bool] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -599,7 +634,7 @@ class AgentCore:
         mcp_servers: list[str] | None = None,
         tool_filter: Callable[[CLIverTool], bool] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -646,6 +681,7 @@ class AgentCore:
         Every other parameter matches :meth:`chat`.
         """
         self._ensure_open()
+        max_iterations = _validate_max_iterations(max_iterations)
         if mode not in STRUCTURED_MODES:
             raise ValueError(f"mode must be one of {list(STRUCTURED_MODES)}, got {mode!r}")
         if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
@@ -693,7 +729,7 @@ class AgentCore:
         mcp_servers: list[str] | None,
         tool_filter: Callable[[CLIverTool], bool] | None,
         options: dict[str, Any] | None,
-        max_iterations: int,
+        max_iterations: int | None,
         execution_policy: ExecutionPolicy | None,
         parallel_tool_calls: bool | None,
         tool_timeout: float | None | _Unset,
@@ -782,7 +818,7 @@ class AgentCore:
         extra_tools: list[CLIverTool] | None = None,
         mcp_servers: list[str] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -823,6 +859,7 @@ class AgentCore:
         the delegated chat.
         """
         self._ensure_open()
+        max_iterations = _validate_max_iterations(max_iterations)
         run_id = resolve_run_id(run_id)
         timeout = self._effective_run_timeout(run_timeout)
         compactor = self._effective_context_compactor(context_compactor)
@@ -848,6 +885,61 @@ class AgentCore:
             run_id,
         )
 
+    async def stream_skill(
+        self,
+        skill: Skill | str,
+        user_input: str,
+        *,
+        system_prompt: str | None = None,
+        conversation: list[CLIverMessage] | None = None,
+        media: list[MediaContent] | None = None,
+        extra_tools: list[CLIverTool] | None = None,
+        mcp_servers: list[str] | None = None,
+        options: dict[str, Any] | None = None,
+        max_iterations: int | None = 50,
+        execution_policy: ExecutionPolicy | None = None,
+        parallel_tool_calls: bool | None = None,
+        tool_timeout: float | None | _Unset = _UNSET,
+        run_timeout: float | None | _Unset = _UNSET,
+        context_compactor: ContextCompactor | None | _Unset = _UNSET,
+        on_event: EventHandler | None = None,
+        run_id: str | None = None,
+    ) -> AsyncIterator[CLIverMessageChunk]:
+        """Streaming counterpart of :meth:`run_skill`.
+
+        Pins the skill exactly as :meth:`run_skill` does and yields the same
+        chunks as :meth:`stream`, with the same deadline, failover, and
+        event contracts.
+        """
+        self._ensure_open()
+        max_iterations = _validate_max_iterations(max_iterations)
+        run_id = resolve_run_id(run_id)
+        timeout = self._effective_run_timeout(run_timeout)
+        compactor = self._effective_context_compactor(context_compactor)
+        inner = self._stream_skill_impl(
+            skill,
+            user_input,
+            system_prompt=system_prompt,
+            conversation=conversation,
+            media=media,
+            extra_tools=extra_tools,
+            mcp_servers=mcp_servers,
+            options=options,
+            max_iterations=max_iterations,
+            execution_policy=execution_policy,
+            parallel_tool_calls=parallel_tool_calls,
+            tool_timeout=tool_timeout,
+            context_compactor=compactor,
+            on_event=on_event,
+            run_id=run_id,
+        )
+        guarded = self._stream_with_deadline(inner, timeout, run_id)
+        try:
+            async for chunk in guarded:
+                yield chunk
+        finally:
+            await guarded.aclose()
+
     async def _run_skill_impl(
         self,
         skill: Skill | str,
@@ -859,7 +951,7 @@ class AgentCore:
         extra_tools: list[CLIverTool] | None = None,
         mcp_servers: list[str] | None = None,
         options: dict[str, Any] | None = None,
-        max_iterations: int = 50,
+        max_iterations: int | None = 50,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool | None = None,
         tool_timeout: float | None | _Unset = _UNSET,
@@ -867,6 +959,96 @@ class AgentCore:
         on_event: EventHandler | None = None,
         run_id: str | None = None,
     ) -> CLIverResponse:
+        prepared = await self._prepare_skill_run(
+            skill,
+            user_input,
+            system_prompt=system_prompt,
+            extra_tools=extra_tools,
+            mcp_servers=mcp_servers,
+            execution_policy=execution_policy,
+        )
+        return await self.chat(
+            user_input,
+            system_prompt=prepared.system_prompt,
+            conversation=conversation,
+            media=media,
+            extra_tools=extra_tools,
+            mcp_servers=mcp_servers,
+            tool_filter=prepared.tool_filter,
+            options=options,
+            max_iterations=max_iterations,
+            execution_policy=prepared.execution_policy,
+            parallel_tool_calls=parallel_tool_calls,
+            tool_timeout=tool_timeout,
+            run_timeout=None,
+            context_compactor=context_compactor,
+            skill_dispatch=False,
+            run_id=run_id,
+            **_on_event_kwargs(on_event),
+        )
+
+    async def _stream_skill_impl(
+        self,
+        skill: Skill | str,
+        user_input: str,
+        *,
+        system_prompt: str | None = None,
+        conversation: list[CLIverMessage] | None = None,
+        media: list[MediaContent] | None = None,
+        extra_tools: list[CLIverTool] | None = None,
+        mcp_servers: list[str] | None = None,
+        options: dict[str, Any] | None = None,
+        max_iterations: int | None = 50,
+        execution_policy: ExecutionPolicy | None = None,
+        parallel_tool_calls: bool | None = None,
+        tool_timeout: float | None | _Unset = _UNSET,
+        context_compactor: ContextCompactor | None = None,
+        on_event: EventHandler | None = None,
+        run_id: str | None = None,
+    ) -> AsyncIterator[CLIverMessageChunk]:
+        prepared = await self._prepare_skill_run(
+            skill,
+            user_input,
+            system_prompt=system_prompt,
+            extra_tools=extra_tools,
+            mcp_servers=mcp_servers,
+            execution_policy=execution_policy,
+        )
+        iterator = self._stream_impl(
+            user_input,
+            system_prompt=prepared.system_prompt,
+            conversation=conversation,
+            media=media,
+            extra_tools=extra_tools,
+            mcp_servers=mcp_servers,
+            tool_filter=prepared.tool_filter,
+            options=options,
+            max_iterations=max_iterations,
+            execution_policy=prepared.execution_policy,
+            parallel_tool_calls=parallel_tool_calls,
+            tool_timeout=tool_timeout,
+            context_compactor=context_compactor,
+            skill_dispatch=False,
+            on_event=on_event,
+            run_id=run_id,
+        )
+        try:
+            async for chunk in iterator:
+                yield chunk
+        finally:
+            await iterator.aclose()
+
+    async def _prepare_skill_run(
+        self,
+        skill: Skill | str,
+        user_input: str,
+        *,
+        system_prompt: str | None,
+        extra_tools: list[CLIverTool] | None,
+        mcp_servers: list[str] | None,
+        execution_policy: ExecutionPolicy | None,
+    ) -> _PreparedSkill:
+        """Resolve the skill, build its system prompt, tool filter, and policy."""
         await self._preload_skills()
         if isinstance(skill, str):
             manager = self.skill_manager
@@ -918,24 +1100,10 @@ class AgentCore:
         else:
             effective_policy = None
 
-        return await self.chat(
-            user_input,
+        return _PreparedSkill(
             system_prompt=combined_system,
-            conversation=conversation,
-            media=media,
-            extra_tools=extra_tools,
-            mcp_servers=mcp_servers,
             tool_filter=tool_filter,
-            options=options,
-            max_iterations=max_iterations,
             execution_policy=effective_policy,
-            parallel_tool_calls=parallel_tool_calls,
-            tool_timeout=tool_timeout,
-            run_timeout=None,
-            context_compactor=context_compactor,
-            skill_dispatch=False,
-            run_id=run_id,
-            **_on_event_kwargs(on_event),
         )
 
     # ── Embedded model APIs (bindings-gated) ──────────────────
@@ -1395,7 +1563,7 @@ class AgentCore:
         messages: list[CLIverMessage],
         tools: list[CLIverTool],
         options: dict[str, Any],
-        max_iterations: int,
+        max_iterations: int | None,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool = False,
         tool_timeout: float | None = None,
@@ -1423,7 +1591,8 @@ class AgentCore:
         candidates = self.bindings.get_all("llm")
         active = 0
 
-        for _iteration in range(max_iterations):
+        iterations = itertools.count() if max_iterations is None else range(max_iterations)
+        for _iteration in iterations:
             # The context-window seam runs once per iteration, before the
             # failover retries: every binding in this iteration sees the same
             # history.
@@ -1525,7 +1694,7 @@ class AgentCore:
         messages: list[CLIverMessage],
         tools: list[CLIverTool],
         options: dict[str, Any],
-        max_iterations: int,
+        max_iterations: int | None,
         execution_policy: ExecutionPolicy | None = None,
         parallel_tool_calls: bool = False,
         tool_timeout: float | None = None,
@@ -1554,7 +1723,8 @@ class AgentCore:
         candidates = self.bindings.get_all("llm")
         active = 0
 
-        for _iteration in range(max_iterations):
+        iterations = itertools.count() if max_iterations is None else range(max_iterations)
+        for _iteration in iterations:
             # Same seam placement as the non-streaming loop: once per
             # iteration, before any binding attempt.
             if context_compactor is not None:

@@ -116,7 +116,15 @@ def grep_search(
     if violation:
         return [{"error": violation}]
 
-    max_results = limit if limit is not None else DEFAULT_MATCH_LIMIT
+    if limit is None:
+        max_results = DEFAULT_MATCH_LIMIT
+    else:
+        try:
+            max_results = int(limit)
+        except (TypeError, ValueError):
+            return [{"error": f"limit must be a positive integer (got {limit!r})"}]
+        if max_results <= 0:
+            return [{"error": f"limit must be a positive integer (got {limit!r})"}]
     search_path = os.path.abspath(path)
 
     if not os.path.exists(search_path):

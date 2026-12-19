@@ -8,6 +8,7 @@ endpoint from environment variables, and the interactive permission callback.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from collections.abc import Iterable, Mapping
@@ -425,19 +426,63 @@ def make_event_logger(stream: TextIO | None = None):
     async def log(event: InferenceEvent | ToolEvent) -> None:
         if isinstance(event, ToolEvent):
             if event.event is ToolEventType.START:
-                write(f"[tool] {event.tool_name} ...")
+                args = _tool_args_summary(event.args)
+                write(f"[tool] {event.tool_name}{' ' + args if args else ''} ...")
             elif event.event is ToolEventType.END:
                 duration = f" ({event.duration_ms:.0f} ms)" if event.duration_ms is not None else ""
-                write(f"[tool] {event.tool_name} done{duration}")
+                result = event.result or ""
+                error = _tool_error_text(result)
+                if error is not None and not error.startswith("Permission denied"):
+                    write(f"[tool] {event.tool_name} failed: {_one_line(error)}{duration}")
+                else:
+                    summary = "" if error is not None else _tool_result_summary(result)
+                    suffix = f": {summary}" if summary else ""
+                    write(f"[tool] {event.tool_name} done{duration}{suffix}")
             elif event.event is ToolEventType.ERROR:
-                write(f"[tool] {event.tool_name} failed: {event.error}")
+                write(f"[tool] {event.tool_name} failed: {_one_line(event.error or 'unknown error')}")
             elif event.event is ToolEventType.PERMISSION_DENIED:
-                write(f"[tool] {event.tool_name} denied: {event.error}")
+                write(f"[tool] {event.tool_name} denied: {_one_line(event.error or 'denied')}")
         elif event.event is InferenceEventType.ERROR:
             error = (event.data or {}).get("error", "unknown error")
-            write(f"[llm] error: {error}")
+            write(f"[llm] error: {_one_line(str(error))}")
 
     return log
+
+
+def _tool_args_summary(args: dict | None, limit: int = 160) -> str:
+    """Compact single-line rendering of tool arguments for the event log."""
+    if not args:
+        return ""
+    try:
+        text = json.dumps(args, ensure_ascii=False, default=str, separators=(",", ":"))
+    except (TypeError, ValueError):
+        text = str(args)
+    return _one_line(text, limit=limit)
+
+
+def _tool_error_text(result: str) -> str | None:
+    """Extract the message when a tool returned an error result."""
+    prefix = "Error: "
+    if result.startswith(prefix):
+        return result[len(prefix) :].strip()
+    return None
+
+
+def _tool_result_summary(result: str, limit: int = 140) -> str:
+    """First non-empty line of a tool result, sanitized and bounded."""
+    for line in result.splitlines():
+        line = line.strip()
+        if line:
+            return _one_line(line, limit=limit)
+    return ""
+
+
+def _one_line(text: str, limit: int = 200) -> str:
+    collapsed = " ".join(text.split())
+    collapsed = "".join(ch if ch.isprintable() else " " for ch in collapsed)
+    if len(collapsed) > limit:
+        collapsed = collapsed[: limit - 1] + "…"
+    return collapsed
 
 
 def _system_prompt(cwd: Path) -> str:

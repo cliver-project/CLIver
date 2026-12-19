@@ -43,7 +43,7 @@ async def run_repl(
     input_fn: Callable[[str], str] = input,
     output: TextIO | None = None,
     error: TextIO | None = None,
-    max_iterations: int = 50,
+    max_iterations: int | None = None,
     model: str = "",
     endpoint: str = "",
     config_hint: str = "",
@@ -191,7 +191,7 @@ async def _stream_turn(
     text: str,
     conversation: list[CLIverMessage],
     *,
-    max_iterations: int,
+    max_iterations: int | None,
     output: TextIO,
 ) -> CLIverMessage | None:
     """Stream one answer and return the assistant turn for the history.

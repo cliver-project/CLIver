@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
+import types
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Optional, get_args, get_origin
+from typing import Any, Awaitable, Callable, Union, get_args, get_origin
 
 from pydantic import BaseModel
 
@@ -15,20 +17,23 @@ logger = logging.getLogger(__name__)
 
 # ── JSON Schema helpers ────────────────────────────────────────
 
+_UNION_ORIGINS = (Union, types.UnionType)
+
 
 def _python_type_to_json_schema(annotation) -> dict:
     """Map a Python type hint to a JSON Schema type dict."""
     origin = get_origin(annotation)
     args = get_args(annotation)
 
-    # Handle Optional[X] (Union[X, None]) and Union types
-    if origin in (Optional, type(None) | str.__class__, ...):
-        raise TypeError("Should not reach here")
-    if hasattr(origin, "__name__") and origin.__name__ == "UnionType":
-        non_none = [a for a in args if a is not type(None)]
+    # Optional[X] (typing.Union[X, None] and PEP 604 X | None) reduces to
+    # the non-None type; wider unions become anyOf.
+    if origin in _UNION_ORIGINS:
+        non_none = [arg for arg in args if arg is not type(None)]
         if len(non_none) == 1:
             return _python_type_to_json_schema(non_none[0])
-        return {"type": "string"}
+        if not non_none:
+            return {"type": "null"}
+        return {"anyOf": [_python_type_to_json_schema(arg) for arg in non_none]}
 
     if annotation is str:
         return {"type": "string"}
@@ -40,6 +45,12 @@ def _python_type_to_json_schema(annotation) -> dict:
         return {"type": "boolean"}
     if annotation is Path:
         return {"type": "string", "format": "path"}
+    if annotation is type(None):
+        return {"type": "null"}
+    if annotation is dict:
+        return {"type": "object"}
+    if annotation is list:
+        return {"type": "array"}
 
     if origin is list:
         item_schema = _python_type_to_json_schema(args[0]) if args else {}
@@ -48,21 +59,15 @@ def _python_type_to_json_schema(annotation) -> dict:
     if origin is dict:
         return {"type": "object"}
 
-    # Python 3.10+ UnionType
-    if origin is type(int) | type(str):  # won't match, but safe
-        return {"type": "string"}
-
     return {"type": "string"}  # fallback
 
 
 def _is_optional(annotation) -> bool:
     """Check if a type hint is Optional[X] (i.e., allows None)."""
-    origin = get_origin(annotation)
-    args = get_args(annotation)
-    if origin is type(None) | str.__class__:
-        return False
-    if hasattr(origin, "__name__") and origin.__name__ == "UnionType":
-        return type(None) in args
+    if annotation is type(None):
+        return True
+    if get_origin(annotation) in _UNION_ORIGINS:
+        return type(None) in get_args(annotation)
     return False
 
 
@@ -208,6 +213,35 @@ def tool(
     return decorator
 
 
+def _coerce_int(value: Any) -> int:
+    """Best-effort int conversion for model-supplied values.
+
+    Accepts ints, integral floats, and strings like "100", " 100 ", "1,000",
+    or "100.0".  Raises ValueError/TypeError when the value is not integral
+    so ``_coerce_args`` can keep the original for the tool to validate.
+    """
+    if isinstance(value, bool):
+        raise TypeError("boolean is not an integer argument")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if value.is_integer():
+            return int(value)
+        raise ValueError(f"{value!r} is not an integer")
+    if isinstance(value, str):
+        text = value.strip().replace(",", "")
+        if not text:
+            raise ValueError("empty string is not an integer")
+        try:
+            return int(text)
+        except ValueError:
+            number = float(text)
+            if number.is_integer():
+                return int(number)
+            raise
+    raise TypeError(f"{type(value).__name__} is not an integer")
+
+
 def _coerce_args(parameters: dict, kwargs: dict) -> dict:
     """Coerce argument values to match JSON Schema types.
 
@@ -221,11 +255,14 @@ def _coerce_args(parameters: dict, kwargs: dict) -> dict:
         json_type = schema.get("type", "string")
         try:
             if json_type == "integer" and not isinstance(value, int):
-                coerced[key] = int(value)
+                coerced[key] = _coerce_int(value)
             elif json_type == "number" and not isinstance(value, (int, float)):
-                coerced[key] = float(value)
+                coerced[key] = float(str(value).strip().replace(",", ""))
             elif json_type == "boolean" and not isinstance(value, bool):
-                coerced[key] = str(value).lower() in ("true", "1", "yes")
+                coerced[key] = str(value).strip().lower() in ("true", "1", "yes")
+            elif json_type == "array" and isinstance(value, str):
+                parsed = json.loads(value)
+                coerced[key] = parsed if isinstance(parsed, list) else value
             else:
                 coerced[key] = value
         except (ValueError, TypeError):

@@ -414,3 +414,28 @@ async def test_cancelling_the_chat_cancels_the_running_tool() -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert client.cancelled is True
+
+
+@pytest.mark.asyncio
+async def test_chat_accepts_none_as_unlimited_iterations() -> None:
+    agent, provider = _agent(
+        [_tool_turn(("c1", "alpha")), _tool_turn(("c2", "alpha")), _final("done")],
+        [_tool("alpha", lambda: [{"ok": True}])],
+    )
+
+    response = await agent.chat("go", max_iterations=None)
+
+    assert response.message.content == "done"
+    assert len(provider.requests) == 3
+
+
+@pytest.mark.asyncio
+async def test_max_iterations_must_be_positive_or_none() -> None:
+    agent, _ = _agent([_final()], [])
+
+    with pytest.raises(ValueError, match="max_iterations"):
+        await agent.chat("go", max_iterations=0)
+    with pytest.raises(ValueError, match="max_iterations"):
+        await agent.chat("go", max_iterations=True)
+    with pytest.raises(ValueError, match="max_iterations"):
+        [chunk async for chunk in agent.stream("go", max_iterations=-1)]
