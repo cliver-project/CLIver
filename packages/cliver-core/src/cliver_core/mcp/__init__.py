@@ -102,6 +102,7 @@ class MCPClient:
         # idempotent and cancellable from any caller.
         self._start_task: asyncio.Task | None = None
         self._close_task: asyncio.Task | None = None
+        self._start_errors: dict[str, str] = {}
         if server_configs:
             _, create_adapter = _adapters()
             for name, cfg in server_configs.items():
@@ -143,9 +144,21 @@ class MCPClient:
             self._started = True
             for name, result in zip(names, results, strict=False):
                 if isinstance(result, Exception):
+                    self._start_errors[name] = str(result) or result.__class__.__name__
                     logger.warning("MCP server '%s' failed to start: %s", name, result)
+                else:
+                    error = getattr(self._adapters[name], "start_error", None)
+                    if error:
+                        self._start_errors[name] = error
+                    else:
+                        self._start_errors.pop(name, None)
         finally:
             self._start_task = None
+
+    @property
+    def start_errors(self) -> dict[str, str]:
+        """Per-server start failure messages from the last ``start()`` pass."""
+        return dict(self._start_errors)
 
     async def _await_start(self) -> None:
         """Wait for an in-flight discovery before mutating the server table."""
@@ -167,11 +180,17 @@ class MCPClient:
         adapter = create_adapter(name, config)
         if self._started:
             await adapter.start()
+            error = getattr(adapter, "start_error", None)
+            if error:
+                self._start_errors[name] = error
+            else:
+                self._start_errors.pop(name, None)
         self._adapters[name] = adapter
 
     async def remove_server(self, name: str) -> None:
         """Remove and disconnect an MCP server."""
         await self._await_start()
+        self._start_errors.pop(name, None)
         adapter = self._adapters.pop(name, None)
         if adapter:
             await adapter.close()
@@ -197,6 +216,7 @@ class MCPClient:
         self._started = False
         adapters = list(self._adapters.values())
         self._adapters.clear()
+        self._start_errors.clear()
         if adapters:
             await asyncio.gather(
                 *(adapter.close() for adapter in adapters),

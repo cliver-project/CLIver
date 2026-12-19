@@ -459,3 +459,21 @@ async def test_readonly_hint_maps_to_safe(server):
     assert by_name["mcp__fake__echo"].safety == "safe"  # readOnlyHint=True (see _make_server)
     assert by_name["mcp__fake__loose"].safety == "mutating"  # no annotations
     assert by_name["mcp__fake__boom"].safety == "mutating"
+
+
+class _FailingAdapter(MCPServerAdapter):
+    transport = "stdio"
+
+    @asynccontextmanager
+    async def _transport(self):
+        raise RuntimeError("cannot connect")
+        yield  # pragma: no cover
+
+
+async def test_start_records_the_failure_message():
+    adapter = _FailingAdapter("broken", {})
+
+    await adapter.start()  # must not raise
+
+    assert adapter.start_error == "cannot connect"
+    assert adapter.tools == []

@@ -143,6 +143,7 @@ class MCPServerAdapter(ABC):
         self._pool_size = _validate_pool_size(name, config, supported=self.supports_session_pool)
         self._pool: SessionPool | None = None
         self._tools: list[CLIverTool] = []
+        self._start_error: str | None = None
 
     @abstractmethod
     @asynccontextmanager
@@ -215,10 +216,17 @@ class MCPServerAdapter(ABC):
                 mcp_tools = await self._list_all(client, "list_tools", "tools")
                 self._tools = self._build_tools(mcp_tools)
                 protocol = client.protocol_version
+            self._start_error = None
             logger.info("MCP server '%s': %d tools discovered (protocol %s)", self.name, len(self._tools), protocol)
         except Exception as exc:
+            self._start_error = str(exc) or exc.__class__.__name__
             logger.warning("MCP server '%s' failed to start: %s", self.name, exc)
             logger.debug("MCP server '%s' start failure detail", self.name, exc_info=True)
+
+    @property
+    def start_error(self) -> str | None:
+        """Why the last ``start()`` failed, or ``None`` when it succeeded."""
+        return self._start_error
 
     def _build_tools(self, mcp_tools: list[Any]) -> list[CLIverTool]:
         enabled = self.config.get("enabled_tools")

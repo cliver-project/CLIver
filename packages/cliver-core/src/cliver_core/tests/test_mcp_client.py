@@ -293,3 +293,23 @@ def test_empty_client_never_touches_the_adapter_factory(monkeypatch):
     client = MCPClient({})
 
     assert client._adapters == {}
+
+
+async def test_start_errors_are_recorded_per_server(stub):
+    client = MCPClient({"good": {}, "broken": {"fail_start": True}})
+
+    await client.start()
+
+    assert client.start_errors == {"broken": "boom"}
+
+    await client.close()
+
+
+async def test_start_errors_empty_when_every_server_starts(stub):
+    client = MCPClient({"good": {}})
+
+    await client.start()
+
+    assert client.start_errors == {}
+
+    await client.close()
