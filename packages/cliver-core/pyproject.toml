@@ -1,6 +1,6 @@
 [project]
 name = "cliver-core"
-version = "0.3.4"
+version = "0.3.5"
 description = "CLIver — embeddable AgentCore library"
 readme = "README.md"
 license = "Apache-2.0"
@@ -72,7 +72,7 @@ Changelog = "https://github.com/cliver-project/CLIver/blob/main/CHANGELOG.md"
 Issues = "https://github.com/cliver-project/CLIver/issues"
 
 [build-system]
-requires = ["uv_build>=0.7,<0.8"]
+requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]

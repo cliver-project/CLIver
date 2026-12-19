@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-19
+
+### Added
+
+- **cliver-core: `AgentCore.stream_skill()` and unlimited loops** — `stream_skill(skill, prompt, ...)`
+  is the streaming counterpart of `run_skill()`, with the same pinned skill instructions, tool
+  allowlist, and deadline contract. `max_iterations=None` on `chat()`, `stream()`, `run_skill()`,
+  `stream_skill()`, and `chat_structured()` removes the iteration cap so the loop runs until the
+  model gives a final answer (non-positive values still raise `ValueError`).
+- **`cliver` one-shot output and unlimited default** — one-shot invocations now stream the
+  assistant's text (including intermediate narration) to stdout, like the REPL, and print tool
+  arguments, a short result summary, and tool error messages on stderr. The CLI's
+  `--max-iterations` now defaults to no limit; pass `N` to bound the loop.
+
+### Fixed
+
+- **cliver-core: tool schema generation and argument coercion** — `Optional[...]` /
+  `typing.Union` / `X | None` annotations now map to their inner JSON Schema type instead of
+  `string` (fixing `Bash`/`Exec` timeouts, `Grep` limits, `LS` ignore lists), `list[dict]` maps to
+  an array of objects, and model-supplied numeric strings such as `"1,000"` or `"50.0"` are
+  coerced. `Read` validates `offset`/`limit` and returns a clear tool error instead of crashing
+  with a Python `TypeError` on malformed arguments.
+- **cliver-core: MCP start errors show the real cause** — exception groups from anyio task groups
+  (e.g. `unhandled errors in a TaskGroup (1 sub-exception)`) are unwrapped into the underlying
+  leaf error message in `MCPClient.start_errors`, adapter logs, and `cliver mcp --tools` output.
+- **Packaging: POSIX/PAX source distributions** — both packages now require
+  `uv_build>=0.13,<0.14`, so sdists carry POSIX PAX tar headers instead of the deprecated
+  GNU-style headers PyPI warns about.
+
 ## [0.3.4] - 2026-12-19
 
 ### Added
