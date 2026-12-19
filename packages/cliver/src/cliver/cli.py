@@ -26,12 +26,24 @@ from cliver.app import (
     system_one_binding_from_env,
 )
 from cliver.config import CLIConfig, MCPSelection, create_mcp_client, load_config
+from cliver.listing import (
+    attach_tools,
+    format_servers,
+    format_skills,
+    list_servers,
+    list_skills,
+    servers_payload,
+    skills_payload,
+)
 from cliver.repl import run_repl
 
 __all__ = ["build_parser", "main"]
 
 #: One-shot commands that call a standalone capability and need no chat model.
 UTILITY_COMMANDS = ("embed", "rerank")
+
+#: One-shot read-only listings that need no chat model.
+LISTING_COMMANDS = ("skills", "mcp")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -51,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  cliver asr FILE      transcribe an audio file or URL\n"
             "  cliver embed TEXT... embed texts from arguments, --text-file, or stdin\n"
             "  cliver rerank QUERY DOC... rank documents against a query\n"
+            "  cliver skills        list available skills\n"
+            "  cliver mcp [--tools] list mounted MCP servers; --tools connects to list tools\n"
             '  cliver chat "..."    force a chat prompt that starts with a command word\n'
             "\n"
             "media and embed/rerank models come from the JSON configuration (models.image,\n"
@@ -79,7 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "prompt",
         nargs="*",
-        help="prompt to run, or a command (image, video, audio, tts, asr, embed, rerank); "
+        help="prompt to run, or a command (image, video, audio, tts, asr, embed, rerank, skills, mcp); "
         "reads stdin when piped and starts the REPL when omitted",
     )
     parser.add_argument("-m", "--model", help="chat model (default: CLIVER_MODEL)")
@@ -99,7 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--text-file", help="embed: read texts from a file, one text per line")
     parser.add_argument("--doc-file", help="rerank: read documents from a JSON array or JSONL file")
     parser.add_argument("--top-k", type=int, help="rerank: keep only the top K documents")
-    parser.add_argument("--json", action="store_true", help="embed/rerank: print one JSON object")
+    parser.add_argument(
+        "--tools",
+        action="store_true",
+        help="mcp: connect to each server and list its tools (off by default)",
+    )
+    parser.add_argument("--json", action="store_true", help="embed/rerank/skills/mcp: print one JSON object")
     parser.add_argument("--cwd", help="working directory and project skill root")
     parser.add_argument(
         "--config",
@@ -125,14 +144,23 @@ def main(argv: list[str] | None = None) -> int:
     first = words[0].lower() if words else ""
     media_command = first if first in media.MEDIA_COMMANDS else None
     utility_command = first if first in UTILITY_COMMANDS else None
-    if media_command is not None or utility_command is not None or first == "chat":
+    listing_command = first if first in LISTING_COMMANDS else None
+    if media_command is not None or utility_command is not None or listing_command is not None or first == "chat":
         # A command carries its input; "chat" is the escape hatch for chat
         # prompts that start with a command word.
         words = words[1:]
 
+    if args.tools and listing_command != "mcp":
+        parser.error("--tools only applies to the mcp command")
+
     prompt = ""
     interactive = False
-    if utility_command is None:
+    if listing_command is not None:
+        if words:
+            parser.error(f"{listing_command} takes no arguments")
+        if args.skill:
+            parser.error(f"--skill does not apply to {listing_command}")
+    elif utility_command is None:
         prompt = " ".join(words).strip()
         if not prompt and not sys.stdin.isatty():
             prompt = sys.stdin.read().strip()
@@ -158,6 +186,15 @@ def main(argv: list[str] | None = None) -> int:
             os.chdir(Path(args.cwd).expanduser())
 
         config = load_config(config_path=args.config, cwd=Path.cwd())
+        if listing_command is not None:
+            return _run_listing_command(
+                parser,
+                listing_command,
+                config,
+                cwd=Path.cwd(),
+                tools=args.tools,
+                as_json=args.json,
+            )
         if utility_command is not None:
             _, binding = media.binding_for(config, utility_command)
             build = getattr(binding, "build_provider", None)
@@ -530,14 +567,54 @@ def _preflight(
             build()
 
 
-def _report_mcp(selection: MCPSelection) -> None:
-    for problem in selection.problems:
+def _report_mcp_problems(problems) -> None:
+    for problem in problems:
         if problem.severity == "info":
             continue
         location = f" ({problem.path})" if problem.path else ""
         print(f"cliver: mcp: {problem.message}{location}", file=sys.stderr)
+
+
+def _report_mcp(selection: MCPSelection) -> None:
+    _report_mcp_problems(selection.problems)
     if selection.client is not None:
         print(f"cliver: mcp: {selection.summary}", file=sys.stderr)
+
+
+def _run_listing_command(
+    parser,
+    command: str,
+    config: CLIConfig,
+    *,
+    cwd: Path,
+    tools: bool,
+    as_json: bool,
+) -> int:
+    """List the effective skills or the selected MCP servers, without an agent."""
+    if command == "skills":
+        entries = list_skills(config, cwd=cwd)
+        if as_json:
+            print(json.dumps(skills_payload(entries), ensure_ascii=False))
+        else:
+            for line in format_skills(entries):
+                print(line)
+        return 0
+
+    selection = create_mcp_client(config, cwd=cwd)
+    _report_mcp_problems(selection.problems)
+    entries = list_servers(selection)
+    if tools:
+        try:
+            entries = asyncio.run(attach_tools(selection, entries))
+        except KeyboardInterrupt:
+            print(f"{parser.prog}: interrupted", file=sys.stderr)
+            return 130
+    if as_json:
+        print(json.dumps(servers_payload(entries, include_tools=tools), ensure_ascii=False))
+    else:
+        for line in format_servers(entries, include_tools=tools):
+            print(line)
+    return 0
 
 
 async def _run(

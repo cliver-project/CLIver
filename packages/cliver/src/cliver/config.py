@@ -88,7 +88,7 @@ from typing import Any
 from cliver_core import ClientOptions, ModelBinding
 from cliver_core.bindings import PURPOSES
 from cliver_core.local import LocalSystemOneProvider, local_system_one
-from cliver_core.mcp import MCPClient, MCPDiscoveryProblem, discover_mcp_servers
+from cliver_core.mcp import MCPClient, MCPDiscoveryProblem, MCPServerProvenance, discover_mcp_servers
 from cliver_core.presets import bailian_system_one, typesafe_system_one
 from cliver_core.provider.providers import API_KEY_ENV
 
@@ -201,11 +201,18 @@ class CLIConfig:
 
 @dataclass(frozen=True)
 class MCPSelection:
-    """A built MCP client plus discovery diagnostics for the CLI to report."""
+    """A built MCP client plus discovery diagnostics for the CLI to report.
+
+    ``servers`` and ``provenance`` describe the selected (mounted) servers —
+    the same in-memory configs the client was built from, before any server
+    is started.
+    """
 
     client: MCPClient | None
     problems: tuple[MCPDiscoveryProblem, ...] = ()
     summary: str = ""
+    servers: dict[str, dict] = field(default_factory=dict)
+    provenance: dict[str, MCPServerProvenance] = field(default_factory=dict)
 
 
 def load_config(
@@ -318,10 +325,13 @@ def create_mcp_client(
         servers = {name: server for name, server in servers.items() if name not in disabled}
 
     client = MCPClient(servers) if servers else None
+    provenance = {name: result.provenance.get(name) or shared.provenance.get(name) for name in servers}
     return MCPSelection(
         client=client,
         problems=tuple(problems),
         summary=_summary(servers, result, shared, config, problems),
+        servers=dict(servers),
+        provenance=provenance,
     )
 
 

@@ -345,6 +345,9 @@ def test_cliver_owned_servers_shadow_shared_servers(tmp_path: Path) -> None:
     assert selection.client is not None
     assert set(selection.client._adapters) == {"shared", "cursor-only"}
     assert selection.client._adapters["shared"].config["command"] == "cliver-cmd"
+    assert selection.provenance["shared"].source == "cliver_user"
+    assert selection.provenance["cursor-only"].source == "cursor"
+    assert selection.provenance["cursor-only"].path == home / ".cursor" / "mcp.json"
     assert any(problem.code == "shadowed" and problem.server == "shared" for problem in selection.problems)
 
 
@@ -401,3 +404,40 @@ def test_mcp_enabled_missing_name_is_reported(tmp_path: Path) -> None:
     assert selection.client is not None
     assert set(selection.client._adapters) == {"present"}
     assert any(problem.code == "selection-missing" and "missing" in problem.message for problem in selection.problems)
+
+
+def test_create_mcp_client_exposes_the_selected_servers_and_provenance(tmp_path: Path) -> None:
+    config_dir = tmp_path / "conf"
+    project = tmp_path / "project"
+    write_config(
+        config_dir / "extra.json",
+        {"mcpServers": {"from-file": {"transport": "stdio", "command": "echo"}}},
+    )
+    write_config(
+        config_dir / "config.json",
+        {
+            "mcp": {
+                "sources": [str(config_dir / "extra.json")],
+                "servers": {
+                    "inline": {"transport": "stdio", "command": "echo"},
+                    "disabled": {"transport": "stdio", "command": "echo"},
+                },
+                "disabled": ["disabled"],
+            }
+        },
+    )
+
+    config = load_config(config_dir=config_dir, cwd=project, home=tmp_path / "home", env={})
+    selection = create_mcp_client(
+        config,
+        cwd=project,
+        home=tmp_path / "home",
+        env={"CLIVER_CONF_DIR": str(config_dir)},
+    )
+
+    assert set(selection.servers) == {"inline", "from-file"}
+    assert selection.servers["inline"] == {"transport": "stdio", "command": "echo"}
+    assert selection.provenance["inline"].source == "explicit"
+    assert selection.provenance["inline"].path is None
+    assert selection.provenance["from-file"].source == "extra_paths"
+    assert selection.provenance["from-file"].path == (config_dir / "extra.json").resolve()

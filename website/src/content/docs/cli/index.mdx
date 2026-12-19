@@ -38,9 +38,9 @@ git diff | uv run cliver --yes "Review this diff for correctness problems."
 ```
 
 The first positional word is a subcommand only when it is exactly `image`, `video`, `audio`,
-`tts`, `asr`, `embed`, or `rerank`. Anything else is a chat prompt — including a single quoted
-prompt such as `cliver "image classification is hard"`. For a chat prompt whose first word is
-a command name, prefix it with `chat`:
+`tts`, `asr`, `embed`, `rerank`, `skills`, or `mcp`. Anything else is a chat prompt — including a
+single quoted prompt such as `cliver "image classification is hard"`. For a chat prompt whose
+first word is a command name, prefix it with `chat`:
 
 ```bash
 uv run cliver chat "image classification is hard" --yes
@@ -115,6 +115,32 @@ config file.
 
 Alibaba Bailian rerank uses its native wire; set `provider: "dashscope"` and a `gte-rerank-v2`
 model — no `path` is needed, and the nested `input`/`parameters` body is handled by the provider.
+
+### Listing skills and MCP servers
+
+`skills` and `mcp` show what the CLI can do in the current configuration. Like `embed` and
+`rerank`, they need no chat model or API key and honor `--config`, `--cwd`, and
+`CLIVER_CONF_DIR`:
+
+```bash
+uv run cliver skills
+uv run cliver mcp
+uv run cliver mcp --tools
+uv run cliver mcp --json
+```
+
+`cliver skills` lists the effective skills after source priority and name overrides, one per
+line: name, winning source label, and description. `cliver mcp` lists the servers that would be
+mounted after configuration merging, `mcp.enabled` / `mcp.disabled`, and opted-in shared
+sources — with transport, target (`command args...` for stdio or the URL for streamable HTTP),
+and provenance (`config` for inline definitions, or the source and file path). Discovery
+warnings go to stderr, and `env`/`headers` values and URL query parameters are masked in the
+listing.
+
+By default `cliver mcp` only reads configuration — it starts no processes and makes no network
+calls. Pass `--tools` to connect to each selected server and list its tool names and
+descriptions; an unreachable server is reported on its own line and does not fail the rest of
+the listing. `--json` prints one JSON object for either command.
 
 ### Interactive REPL
 
