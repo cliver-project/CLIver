@@ -1,9 +1,9 @@
 [project]
 name = "cliver"
-version = "0.3.3"
+version = "0.3.4"
 description = "CLIver CLI — the application built on cliver-core"
 requires-python = ">=3.10"
-dependencies = ["cliver-core==0.3.3"]
+dependencies = ["cliver-core==0.3.4"]
 
 [project.scripts]
 cliver = "cliver.cli:main"

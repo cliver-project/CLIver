@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-19
+
+### Added
+
+- **`cliver skills` and `cliver mcp` listing commands** — read-only one-shot commands that need
+  no chat model or API key and honor `--config`, `--cwd`, and `CLIVER_CONF_DIR`. `cliver skills`
+  lists the effective skills after source priority and name overrides, one per line with the
+  winning source and description. `cliver mcp` lists the servers that would be mounted after
+  configuration merging, `mcp.enabled` / `mcp.disabled`, and opted-in shared sources — with
+  transport, target, and provenance; discovery warnings go to stderr, and `env` / `headers`
+  values and URL query parameters are masked. `cliver mcp --tools` connects to each selected
+  server and lists its tool names and descriptions, reporting an unreachable server on its own
+  line without failing the rest of the listing. `--json` prints one JSON object for either
+  command.
+- **cliver-core: per-server MCP start errors** — `MCPClient.start_errors` returns the last
+  `start()` pass's failure message per server, backed by `MCPServerAdapter.start_error`, so
+  callers can report which server failed without scraping logs.
+
 ## [0.3.3] - 2026-12-09
 
 ### Added
