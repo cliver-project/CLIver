@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-20
+
+### Added
+
+- **`cliver-core`: pluggable web search providers** — normalized `SearchOptions`,
+  `SearchResponse`, `SearchResult`/`SearchProvider` aliases, and `SearchRegistry` with default
+  selection, explicit provider selection, and optional retryable fallback. Added Tencent
+  Yuanbao Search (WSA `SearchPro` via service API key or `SecretId`/`SecretKey`
+  TC3-HMAC-SHA256; resolves the standard `TENCENTCLOUD_SECRET_ID` + `TENCENTCLOUD_SECRET_KEY`
+  pair or CLIver-generic `CLIVER_SEARCH_SECRET_ID` + `CLIVER_SEARCH_SECRET_KEY` variables),
+  expanded Bocha Web Search
+  (`freshness`, `include`, `exclude`, `summary`, metadata) and DeepSeek Search option
+  translation/result metadata; preserved Tavily, Brave, and Serper compatibility. Search
+  requests now retry retryable HTTP/connection/timeout failures with bounded exponential
+  backoff and validate response shapes. `WebSearch` accepts normalized options, a
+  provider-specific `provider_options` object, optional provider selection, and renders Tencent
+  deeplinks in its text output.
+- **`cliver`: multi-provider web search configuration** — `web.providers` with per-provider
+  `enabled`, `api_key_env`, `base_url`, `timeout`, `count`, and (for Tencent) `secret_id` /
+  `secret_id_env`, `secret_key` / `secret_key_env`, and `session_token`, plus
+  `web.default_provider` and `web.fallback`; legacy `web.search`/`web.fetch` sections remain
+  supported and merge into the same registry. Added a Web Search Providers guide and provider
+  integration tests.
+
 ## [0.3.5] - 2026-12-19
 
 ### Added

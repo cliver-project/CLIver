@@ -11,7 +11,7 @@ are the model's judgments, not a linter's — the sample demonstrates the wiring
 ## Install and run
 
 ```bash
-pip install cliver-core==0.3.5
+pip install cliver-core==0.3.6
 export DEEPSEEK_API_KEY=...   # variable name only; never commit a value
 python code_review.py
 ```
