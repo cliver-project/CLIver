@@ -1,0 +1,288 @@
+---
+title: Web Search Providers
+description: Configure pluggable search APIs for WebSearch and WebFetch — DeepSeek, Tavily, Bocha, Tencent Yuanbao, Brave, and Serper.
+---
+
+`cliver-core` can back the `WebSearch` tool with a JSON search API instead of scraping a
+search-engine HTML page. Each provider is a small synchronous adapter around its vendor API;
+the tool and the agent-facing interface stay provider-neutral.
+
+Search and page fetching are separate capabilities. Search providers return normalized
+`WebSearchResult` records; fetch providers (`deepseek` and `tavily`) return a `WebFetchResult`
+and back the `WebFetch` fallback.
+
+## Supported providers
+
+| Provider | Name | Search | Fetch | Default API key variable |
+|---|---|---|---|---|
+| DeepSeek Search & Fetch | `deepseek` | yes | yes | `DEEPSEEK_API_KEY` |
+| Tavily | `tavily` | yes | yes (Extract) | `TAVILY_API_KEY` |
+| Bocha Web Search | `bocha` | yes | no | `BOCHA_API_KEY` |
+| Tencent Yuanbao Search | `tencent` | yes | no | `TENCENT_SEARCH_API_KEY` / `TENCENTCLOUD_WSA_APIKEY`, or `TENCENTCLOUD_SECRET_ID` + `TENCENTCLOUD_SECRET_KEY` |
+| Brave Search | `brave` | yes | no | `BRAVE_API_KEY` |
+| Serper.dev | `serper` | yes | no | `SERPER_API_KEY` |
+
+### Tencent Yuanbao Search
+
+`tencent` uses the Tencent Cloud WSA `SearchPro` action (API version `2025-05-08`) and supports
+both official authentication modes:
+
+- **Service API key (preferred):** `POST https://api.wsa.cloud.tencent.com/SearchPro` with
+  `Authorization: Bearer <TENCENT_SEARCH_API_KEY>` (or `TENCENTCLOUD_WSA_APIKEY`).
+- **Tencent Cloud TC3-HMAC-SHA256 (SecretId + SecretKey):**
+  `POST https://wsa.tencentcloudapi.com/` with `X-TC-Action: SearchPro`,
+  `X-TC-Version: 2025-05-08`, and a TC3 `Authorization` signature built from
+  `TENCENTCLOUD_SECRET_ID` + `TENCENTCLOUD_SECRET_KEY` (optional
+  `TENCENTCLOUD_SESSION_TOKEN` for temporary credentials).
+
+If both credential sets are present, the service API key is used; otherwise a complete
+SecretId/SecretKey pair selects TC3. Request fields are PascalCase (`Query`, `Cnt`, `Site`,
+`Freshness`, `NeedContent`, `Mode`, `Industry`, `Switch`, `Deeplinks`). The response
+`Response.Pages` array contains JSON strings; each is parsed again into one result. `passage`,
+`content`, `site`, `date`, `score`, `authority_level`, `pics`, `favicon`, and `deeplinks` are
+preserved (provider-specific fields live in `metadata`).
+
+Product editions differ. The general edition does not support `Mode`, `Industry`, or
+`Deeplinks`; `Industry` and `Mode`/`Deeplinks` are only sent when you request them, and a server
+error is surfaced instead of silently dropping the option.
+
+### Bocha Web Search
+
+`bocha` uses Bocha's Web Search API (not Bocha AI Search):
+
+- `POST https://api.bocha.cn/v1/web-search`
+- `Authorization: Bearer <BOCHA_API_KEY>`
+- Request fields: `query`, `freshness` (`noLimit` is the omitted default, `oneDay`, `oneWeek`,
+  `oneMonth`, `oneYear`, a date, or a date range), `summary`, `include`, `exclude`, and `count`
+  (1–50).
+- Results map `name`/`title`, `url`, `snippet`, `summary`, `siteName`, and `datePublished`;
+  extra fields and the raw item are kept in `metadata`, and response-level fields (`log_id`,
+  query context, web search URL, totals) are kept in `SearchResponse.metadata`.
+
+### DeepSeek Search & Fetch
+
+`deepseek` uses `POST https://api.deepseek.com/v1/tools/search` and
+`POST https://api.deepseek.com/v1/tools/fetch` with the same Bearer key as the DeepSeek model
+API. Domain, language, and date filters are translated into DeepSeek's documented query syntax
+(`site:`, `-site:`, `lang:`, `after:`, `before:`), while `count`, `need_content`,
+`ori_question`, and `localization` are request body fields.
+
+## Configuration in the CLI
+
+The CLI reads providers from the `web` section of `{config_dir}/config.json` (or the project
+`.cliver/config.json`). The multi-provider form names each provider under `providers`, selects a
+default, and can list fallbacks:
+
+```json
+{
+  "web": {
+    "default_provider": "tencent",
+    "fallback": ["bocha"],
+    "providers": {
+      "tencent": {
+        "api_key_env": "TENCENT_SEARCH_API_KEY",
+        "count": 10
+      },
+      "bocha": {
+        "api_key_env": "BOCHA_API_KEY",
+        "count": 10
+      },
+      "deepseek": {
+        "api_key_env": "DEEPSEEK_API_KEY"
+      }
+    }
+  }
+}
+```
+
+Each provider entry accepts `enabled` (default `true`), `api_key`, `api_key_env`, `base_url`,
+`timeout` (seconds), and `count` (default result count, 1–50). The `tencent` entry additionally
+accepts `secret_id` / `secret_id_env`, `secret_key` / `secret_key_env`, and `session_token` for
+TC3 signing, for example:
+
+```json
+{
+  "web": {
+    "providers": {
+      "tencent": {
+        "secret_id_env": "TENCENTCLOUD_SECRET_ID",
+        "secret_key_env": "TENCENTCLOUD_SECRET_KEY"
+      }
+    }
+  }
+}
+```
+
+A disabled entry needs no credentials.
+`web.default_provider` selects the default search provider; `web.fallback` is an ordered list of
+other enabled providers tried only on retryable failures (timeout, connection failure, HTTP 429,
+or 5xx). Fallback is empty by default, and an explicitly selected provider never falls back.
+A provider timeout or authentication error raises/returns an error; it is never reported as an
+empty successful result.
+
+The legacy single-provider form remains supported and is merged into the same registry:
+
+```json
+{
+  "web": {
+    "search": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"},
+    "fetch": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}
+  }
+}
+```
+
+A shared root block (`"web": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}`)
+configures both capabilities; set a section to `false` to disable it. If `web.fetch` is omitted,
+it reuses the default search provider when that provider supports fetching (`deepseek` or
+`tavily`). `WebSearch` is registered only when a search provider is configured; `WebFetch`
+still fetches directly first and retries through the configured fetch API on failure.
+
+## Environment variables
+
+Environment variables override config-file selection and enable the tools without editing JSON:
+
+```bash
+export CLIVER_SEARCH_PROVIDER=tencent       # deepseek, tavily, brave, serper, bocha, tencent
+export CLIVER_FETCH_PROVIDER=deepseek       # optional: deepseek or tavily; defaults to search provider
+# optional: CLIVER_SEARCH_API_KEY, CLIVER_FETCH_API_KEY,
+#           CLIVER_SEARCH_SECRET_ID, CLIVER_SEARCH_SECRET_KEY, CLIVER_SEARCH_SESSION_TOKEN,
+#           CLIVER_SEARCH_BASE_URL, CLIVER_FETCH_BASE_URL,
+#           CLIVER_SEARCH_TIMEOUT, CLIVER_FETCH_TIMEOUT
+```
+
+For providers that authenticate with a key pair (Tencent Cloud TC3), credentials follow the
+standard cloud AK/SK shape: an ID plus a secret, with an optional session token for temporary
+credentials. CLIver resolves the pair from either the vendor's official environment variables
+(`TENCENTCLOUD_SECRET_ID` + `TENCENTCLOUD_SECRET_KEY`, optional `TENCENTCLOUD_SESSION_TOKEN`) or
+the CLIver-generic pair (`CLIVER_SEARCH_SECRET_ID` + `CLIVER_SEARCH_SECRET_KEY`, optional
+`CLIVER_SEARCH_SESSION_TOKEN`), and never logs or prints either value.
+
+Without an explicit key variable (`CLIVER_SEARCH_API_KEY` / `CLIVER_FETCH_API_KEY`), the
+provider's conventional variable from the table above is used. When `CLIVER_FETCH_PROVIDER` is
+unset, the fetch fallback uses `CLIVER_SEARCH_PROVIDER` when that provider supports fetching,
+with `CLIVER_FETCH_*` taking precedence. `web.providers` entries can still be selected by name
+through the tool's `provider` argument when the environment selects a different default.
+
+## Search options and provider limitations
+
+The normalized `SearchOptions` structure is provider-neutral:
+
+| Option | Meaning | Tencent | Bocha | DeepSeek | Tavily | Brave | Serper |
+|---|---|---|---|---|---|---|---|
+| `count` | result count | 1–50 (snapped to `Cnt` 10/20/30/40/50) | 1–50 | 1–50 | 1–20 | 1–20 | 1–100 (tool caps 50) |
+| `need_content` | page body/excerpt | `NeedContent=true` | summary only | `need_content` | `include_raw_content` | ignored | ignored |
+| `freshness` | `day`/`week`/`month`/`year`, ISO date, or `YYYY-MM-DD..YYYY-MM-DD` | `d1`/`d7`/`m1`/`y1`, date, `start,end` | `oneDay`/`oneWeek`/`oneMonth`/`oneYear`, date, `start..end` | query `after:`/`before:` | not supported | not supported | not supported |
+| `include_domains` | restrict sites | one domain (`Site`) | `include` (up to 100) | `site:` query operators | `include_domains` | not supported | not supported |
+| `exclude_domains` | exclude sites | up to 5 (`Site=exclude:...`) | `exclude` (up to 100) | `-site:` query operators | `exclude_domains` | not supported | not supported |
+| `language` | language filter | not supported | not supported | `lang:` query operator | not supported | not supported | not supported |
+| `region` / `safe_search` | region / safe search | not supported | not supported | not supported | not supported | not supported | not supported |
+| `ori_question` / `localization` | DeepSeek intent/localization | not supported | not supported | request fields | not supported | not supported | not supported |
+
+When a provider does not support an option, the provider raises a clear error naming the
+unsupported option; it does not silently ignore the filter. Provider-specific options use
+`SearchOptions.provider_options` (validated by the provider):
+
+- **Tencent**: `mode` (`0`/`1`/`2`), `industry` (Tencent vertical-domain value, e.g. `news`/`acad`/`finance`), `switch`
+  (`open_summary`), `deeplinks` (boolean).
+- **Bocha**: `summary` (boolean, default `true`; `need_content` does not fetch full page bodies).
+
+The agent-facing `WebSearch` tool accepts the normalized options and a provider-specific
+`provider_options` object as optional arguments, so the agent can choose the filters per call
+without requiring configuration:
+
+```python
+from cliver_core.tools.web_search import make_web_search_tool
+from cliver_core.web import create_web_provider
+
+tool = make_web_search_tool(create_web_provider("tencent"))
+result = tool.execute(
+    query="project approval notice",
+    count=50,
+    freshness="year",
+    include_domains=["example.com"],
+    provider_options={"industry": "news", "mode": 2, "deeplinks": True},
+)
+print(result[0]["text"])
+```
+
+Its arguments are `query`, `count`, `need_content`, `provider`, `freshness`, `include_domains`,
+`exclude_domains`, `language`, `region`, `safe_search`, and `provider_options`. The tool
+description sent to the model documents the Tencent and Bocha provider-specific keys, and
+lists the configured providers/default when a provider registry is bound. The result text
+includes the selected provider name and each result's URL and source metadata.
+
+## Provider selection and fallback in Python
+
+Core providers are synchronous, matching the sync tools. Use `create_web_provider`,
+`SearchOptions`, `SearchResponse`, and `SearchRegistry` directly:
+
+```python
+from cliver_core.tools.web_search import make_web_search_tool
+from cliver_core.web import SearchOptions, SearchRegistry, create_web_provider
+
+providers = {
+    "tencent": create_web_provider("tencent"),
+    "bocha": create_web_provider("bocha"),
+}
+registry = SearchRegistry(providers, default="tencent", fallback=("bocha",))
+response = registry.search("recent AI announcements", SearchOptions(count=5, freshness="week"))
+print(response.provider, response.results[0].url, response.metadata)
+
+tool = make_web_search_tool(
+    providers=providers,
+    default_provider="tencent",
+    fallback_providers=("bocha",),
+)
+selected = tool.execute(query="recent AI announcements", provider="bocha")
+```
+
+`SearchResponse` carries `query`, `provider`, `results`, and provider `metadata`;
+`WebSearchResult` carries `title`, `url`, `snippet`, `summary`, `content`, `site_name`/`source`,
+`date`/`published_at`, `score`, and `metadata`. `SearchProvider` is an alias for `WebProvider`.
+
+## Error handling and retries
+
+Each provider request uses the standard library HTTP client with a shared timeout, and retries
+retryable failures — HTTP 408/409/425/429, 5xx, connection errors, and timeouts — with bounded
+exponential backoff (`max_retries=2`, `backoff=0.5` by default; pass `max_retries`/`backoff` to
+`create_web_provider`). Authentication failures (401/403) and other 4xx errors are not retried.
+Invalid JSON, missing response fields, and provider service errors raise `WebProviderError` with
+the provider name and HTTP status; API keys are never included in `repr`, logs, or error text.
+Fallback only advances on `WebProviderError.retryable` errors.
+
+## Adding a new provider
+
+1. Subclass `WebProvider` in `cliver_core/web.py`.
+2. Set `name`, `default_base_url`, `max_count`, `supports_fetch`, and `supported_options`.
+3. Implement `search_response(query, options)` returning `SearchResponse` (and `fetch(url)` if
+   the provider supports page fetching). Use `self._check_options(options)` to reject
+   unsupported normalized options, `_request_json` for retries/errors, and populate legacy and
+   normalized result fields (`date`/`published_at`, `site_name`/`source`, `metadata`).
+4. Add the class to `_PROVIDERS`, add `WEB_SEARCH_PROVIDERS`/`WEB_FETCH_PROVIDERS` membership,
+   and add its conventional key variable(s) to `WEB_PROVIDER_API_KEY_ENV`.
+5. Add mocked unit tests for request mapping, response normalization, errors, and unsupported
+   options; add a gated live test under `packages/cliver-core/src/cliver_core/tests/live/`.
+
+## Tests
+
+Unit tests do not need keys or network access:
+
+```bash
+uv run pytest \
+  packages/cliver-core/src/cliver_core/tests/test_web_tools.py \
+  packages/cliver-core/src/cliver_core/tests/test_web_search_providers.py \
+  packages/cliver/tests/test_web_config.py -q
+```
+
+Optional integration tests run against real APIs when keys are present (missing keys warn and
+skip). Keys are read from the environment or `~/.cliver/.env`:
+
+```bash
+CLIVER_LIVE_VERIFICATION=1 uv run pytest \
+  packages/cliver-core/src/cliver_core/tests/live/test_live_web_search.py -q
+```
+
+Set `TENCENT_SEARCH_API_KEY` (or `TENCENTCLOUD_WSA_APIKEY`), or `TENCENTCLOUD_SECRET_ID` +
+`TENCENTCLOUD_SECRET_KEY`, plus `BOCHA_API_KEY` and/or `DEEPSEEK_API_KEY` in the environment or
+`~/.cliver/.env` to enable the matching checks. `test_tencent_tc3_search_live` runs the TC3
+path explicitly when the SecretId/SecretKey pair is present.

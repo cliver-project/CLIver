@@ -51,6 +51,7 @@ export default defineConfig({
           label: "Guides",
           items: [
             { label: "FastAPI Server", slug: "guides/fastapi" },
+            { label: "Web Search Providers", slug: "guides/web-search" },
           ],
         },
         {

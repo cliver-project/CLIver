@@ -31,8 +31,8 @@ agent = AgentCore(bindings, builtin_tools=discover_builtin_tools())
 
 Each tool carries a permission category: `Read`, `LS`, `Grep`, `TodoRead`, and `TodoWrite` are
 `SAFE`; `Write`, `Bash`, `Exec`, and `WebFetch` are `ASK` by default. The CLI's API-backed
-`WebSearch` tool is built with `make_web_search_tool()` when `web.search` is configured and is
-`SAFE`. See
+`WebSearch` tool is built with `make_web_search_tool()` when a web search provider is configured
+and is `SAFE`. See [Web Search Providers](../../guides/web-search/) for the providers and
 [Permissions & Policy](../policy/) for the gate.
 
 ## Custom Tools

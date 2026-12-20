@@ -8,11 +8,11 @@ No CLI, no database, no config files — you pass Python objects in and get mess
 ## Install
 
 ```bash
-pip install cliver-core==0.3.5          # core library + MCP client (stdio / streamable HTTP)
-pip install "cliver-core[local]==0.3.5" # + in-process local embed / rerank / System One models
+pip install cliver-core==0.3.6          # core library + MCP client (stdio / streamable HTTP)
+pip install "cliver-core[local]==0.3.6" # + in-process local embed / rerank / System One models
 ```
 
-`0.3.5` is the latest release of the 0.3 API series: the public API stays backward
+`0.3.6` is the latest release of the 0.3 API series: the public API stays backward
 compatible, and `0.3.x` patch releases contain bug fixes and backward-compatible additions.
 Python 3.10–3.13. See
 [Stability & Versioning](https://cliver-project.github.io/CLIver/getting-started/stability/).
@@ -75,9 +75,13 @@ agent = AgentCore(bindings, builtin_tools=discover_builtin_tools())
 ```
 
 `WebSearch` is not a static builtin — build it once with
-`cliver_core.tools.web_search.make_web_search_tool(provider)` (the CLI registers it when
-`web.search` is configured; `WebFetch` falls back to a configured fetch API). `ToolRegistry`
-and the `@tool` decorator build custom tools.
+`cliver_core.tools.web_search.make_web_search_tool(provider)` or with a `providers=` registry
+for explicit selection and optional retryable fallback. Search providers: `deepseek` (Search &
+Fetch), `tavily` (Search & Extract), `bocha` (Web Search), `tencent` (Yuanbao Search / WSA
+SearchPro), `brave`, and `serper`. The CLI registers it when a web search provider is configured
+and `WebFetch` falls back to a configured fetch API. See the
+[Web Search Providers](https://cliver-project.github.io/CLIver/guides/web-search/) guide.
+`ToolRegistry` and the `@tool` decorator build custom tools.
 
 ## Capabilities
 
@@ -176,9 +180,9 @@ Run embedding, rerank, and System One decision models in-process — no endpoint
 pull torch, so they are opt-in:
 
 ```bash
-pip install "cliver-core[local-st]==0.3.5"     # sentence-transformers embeddings
-pip install "cliver-core[local-flag]==0.3.5"   # FlagEmbedding embeddings + rerank
-pip install "cliver-core[local]==0.3.5"        # all three local backends
+pip install "cliver-core[local-st]==0.3.6"     # sentence-transformers embeddings
+pip install "cliver-core[local-flag]==0.3.6"   # FlagEmbedding embeddings + rerank
+pip install "cliver-core[local]==0.3.6"        # all three local backends
 ```
 
 ```python

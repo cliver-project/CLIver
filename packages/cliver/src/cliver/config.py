@@ -80,15 +80,22 @@ cliver-owned definitions; nothing is read without one of these settings.
 
 ``web.search`` and ``web.fetch`` configure search/fetch API providers for the
 ``WebSearch`` and ``WebFetch`` tools.  Providers: ``deepseek`` (search + fetch),
-``tavily`` (search + fetch), ``brave``/``serper``/``bocha`` (search only).
-Each section takes ``provider``, optional ``api_key`` / ``api_key_env`` (else
-the provider's conventional variable such as ``DEEPSEEK_API_KEY``),
-``base_url``, and ``timeout`` seconds.  A shared provider block at the root of
-``web`` applies to both sections unless overridden; set a section to ``false``
-to disable it.  An omitted ``web.fetch`` reuses ``web.search`` when that
-provider supports fetching (``deepseek``/``tavily``); the environment follows
-the same rule: ``CLIVER_FETCH_PROVIDER`` defaults to ``CLIVER_SEARCH_PROVIDER``
-when unset.
+``tavily`` (search + fetch), ``brave``/``serper``/``bocha``/``tencent`` (search
+only).  Each section takes ``provider``, optional ``api_key`` / ``api_key_env``
+(else the provider's conventional variable such as ``DEEPSEEK_API_KEY``),
+``base_url``, ``timeout`` seconds, and optional ``count``.  A shared provider
+block at the root of ``web`` applies to both sections unless overridden; set a
+section to ``false`` to disable it.
+
+A ``web.providers`` object configures several search providers independently by
+name (each entry takes ``enabled``, ``api_key``, ``api_key_env``, ``base_url``,
+``timeout``, and ``count``); ``web.default_provider`` selects the default and
+``web.fallback`` lists providers tried only on retryable failures.  Legacy
+``web.search`` is merged into that registry.  An omitted ``web.fetch`` reuses
+the default search provider when it supports fetching (``deepseek``/``tavily``)
+or the legacy ``web.search`` when it does; the environment follows the same
+rule: ``CLIVER_FETCH_PROVIDER`` defaults to ``CLIVER_SEARCH_PROVIDER`` when
+unset.
 """
 
 from __future__ import annotations
@@ -110,6 +117,9 @@ from cliver_core.provider.providers import API_KEY_ENV
 from cliver_core.web import (
     WEB_FETCH_PROVIDERS,
     WEB_PROVIDER_API_KEY_ENV,
+    WEB_PROVIDER_SECRET_ID_ENV,
+    WEB_PROVIDER_SECRET_KEY_ENV,
+    WEB_PROVIDER_SESSION_TOKEN_ENV,
     WEB_SEARCH_PROVIDERS,
     parse_web_timeout,
     validate_web_provider,
@@ -177,7 +187,20 @@ _SYSTEM_ONE_KEYS = {
     "backend",
 }
 _TOP_LEVEL_KEYS = {"$schema", "models", "skills", "mcp", "selector", "web"}
-_WEB_PROVIDER_KEYS = {"provider", "api_key", "api_key_env", "base_url", "timeout"}
+_WEB_PROVIDER_KEYS = {
+    "provider",
+    "api_key",
+    "api_key_env",
+    "secret_id",
+    "secret_id_env",
+    "secret_key",
+    "secret_key_env",
+    "session_token",
+    "base_url",
+    "timeout",
+    "count",
+}
+_WEB_SECRET_KEYS = {"secret_id", "secret_id_env", "secret_key", "secret_key_env", "session_token"}
 _VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 #: Selector config key → the environment variable ``selector_from_env`` reads.
@@ -214,6 +237,11 @@ class WebProviderConfig:
     api_key: str = field(default="", repr=False)
     base_url: str = ""
     timeout: float = 30.0
+    count: int | None = None
+    enabled: bool = True
+    secret_id: str = field(default="", repr=False)
+    secret_key: str = field(default="", repr=False)
+    session_token: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -232,6 +260,9 @@ class CLIConfig:
     selector_env: dict[str, str] = field(default_factory=dict)
     web_search: WebProviderConfig | None = None
     web_fetch: WebProviderConfig | None = None
+    web_providers: dict[str, WebProviderConfig] = field(default_factory=dict)
+    web_default_provider: str | None = None
+    web_fallback_providers: tuple[str, ...] = ()
     paths: tuple[Path, ...] = ()
     config_dir: Path | None = None
 
@@ -489,7 +520,7 @@ def _merge_configs(user: Mapping[str, Any], project: Mapping[str, Any]) -> dict[
             merged_web = dict(current)
             for web_key, web_value in value.items():
                 if (
-                    web_key in {"search", "fetch"}
+                    web_key in {"search", "fetch", "providers"}
                     and isinstance(merged_web.get(web_key), Mapping)
                     and isinstance(web_value, Mapping)
                 ):
@@ -558,7 +589,9 @@ def _build_config(
 
     selector_raw = _mapping(raw.get("selector"), "selector", origin)
     selector_env = _selector_env(selector_raw, origin)
-    web_search, web_fetch = _build_web(raw.get("web"), env, origin)
+    web_search, web_fetch, web_providers, web_default_provider, web_fallback_providers = _build_web(
+        raw.get("web"), env, origin
+    )
 
     return CLIConfig(
         models=models,
@@ -573,6 +606,9 @@ def _build_config(
         selector_env=selector_env,
         web_search=web_search,
         web_fetch=web_fetch,
+        web_providers=web_providers,
+        web_default_provider=web_default_provider,
+        web_fallback_providers=web_fallback_providers,
         paths=paths,
         config_dir=config_dir,
     )
@@ -580,17 +616,22 @@ def _build_config(
 
 def _build_web(
     raw: Any, env: Mapping[str, str], origin: str
-) -> tuple[WebProviderConfig | None, WebProviderConfig | None]:
-    """Parse ``web.search`` / ``web.fetch`` with an optional shared root provider block."""
+) -> tuple[
+    WebProviderConfig | None,
+    WebProviderConfig | None,
+    dict[str, WebProviderConfig],
+    str | None,
+    tuple[str, ...],
+]:
+    """Parse ``web.search`` / ``web.fetch`` plus the multi-provider ``web.providers`` map."""
     if raw is None:
-        return None, None
+        return None, None, {}, None, ()
     if not isinstance(raw, Mapping):
         raise ValueError(f"{origin}: web must be an object")
-    unknown = sorted(set(raw) - _WEB_PROVIDER_KEYS - {"search", "fetch"})
+    allowed_top = _WEB_PROVIDER_KEYS | {"search", "fetch", "providers", "default_provider", "fallback"}
+    unknown = sorted(set(raw) - allowed_top)
     if unknown:
-        raise ValueError(
-            f"{origin}: unknown web key(s) {unknown}; allowed: {sorted(_WEB_PROVIDER_KEYS | {'search', 'fetch'})}"
-        )
+        raise ValueError(f"{origin}: unknown web key(s) {unknown}; allowed: {sorted(allowed_top)}")
     shared = {key: value for key, value in raw.items() if key in _WEB_PROVIDER_KEYS}
     shared_provider = ""
     if shared:
@@ -625,16 +666,87 @@ def _build_web(
 
     search_config = build_section("search")
     fetch_config = build_section("fetch")
+
+    providers: dict[str, WebProviderConfig] = {}
+    providers_raw = raw.get("providers")
+    if providers_raw is not None:
+        if not isinstance(providers_raw, Mapping):
+            raise ValueError(f"{origin}: web.providers must be an object")
+        for name_raw, entry in providers_raw.items():
+            if not isinstance(name_raw, str) or not name_raw.strip():
+                raise ValueError(f"{origin}: web.providers names must be non-empty strings")
+            try:
+                name = validate_web_provider(name_raw, capability="search")
+            except ValueError as exc:
+                raise ValueError(f"{origin}: web.providers: {exc}") from None
+            where = f"{origin}: web.providers.{name}"
+            if not isinstance(entry, Mapping):
+                raise ValueError(f"{where} must be an object")
+            entry_keys = (set(_WEB_PROVIDER_KEYS) - {"provider"}) | {"enabled"}
+            unknown_entry = sorted(set(entry) - entry_keys)
+            if unknown_entry:
+                raise ValueError(f"{where}: unknown key(s) {unknown_entry}; allowed: {sorted(entry_keys)}")
+            enabled = entry.get("enabled", True)
+            if not isinstance(enabled, bool):
+                raise ValueError(f"{where}: enabled must be a boolean")
+            data = {key: value for key, value in entry.items() if key != "enabled"}
+            data["provider"] = name
+            providers[name] = _web_provider_config(
+                data, env, where, capability="search", enabled=enabled, require_key=enabled
+            )
+
+    if search_config is not None:
+        # The legacy single-provider section is also part of the registry.
+        providers[search_config.provider] = search_config
+
+    default_raw = raw.get("default_provider")
+    if default_raw is not None:
+        if not isinstance(default_raw, str) or not default_raw.strip():
+            raise ValueError(f"{origin}: web.default_provider must be a non-empty string")
+        try:
+            default_provider: str | None = validate_web_provider(default_raw, capability="search")
+        except ValueError as exc:
+            raise ValueError(f"{origin}: web.default_provider: {exc}") from None
+    elif search_config is not None:
+        default_provider = search_config.provider
+    else:
+        enabled_names = [name for name, config in providers.items() if config.enabled]
+        default_provider = enabled_names[0] if enabled_names else None
+
+    if default_provider is not None:
+        configured = providers.get(default_provider)
+        if configured is None or not configured.enabled:
+            raise ValueError(
+                f"{origin}: web.default_provider '{default_provider}' is not an enabled configured provider"
+            )
+
+    fallback_raw = raw.get("fallback", [])
+    if fallback_raw is None:
+        fallback_raw = []
+    if not isinstance(fallback_raw, list) or not all(isinstance(item, str) for item in fallback_raw):
+        raise ValueError(f"{origin}: web.fallback must be a list of provider names")
+    fallback: list[str] = []
+    for item in fallback_raw:
+        try:
+            name = validate_web_provider(item, capability="search")
+        except ValueError as exc:
+            raise ValueError(f"{origin}: web.fallback: {exc}") from None
+        configured = providers.get(name)
+        if configured is None or not configured.enabled:
+            raise ValueError(f"{origin}: web.fallback provider '{name}' is not an enabled configured provider")
+        if name not in fallback:
+            fallback.append(name)
+
     if (
         fetch_config is None
         and "fetch" not in raw
-        and search_config is not None
-        and search_config.provider in WEB_FETCH_PROVIDERS
+        and default_provider is not None
+        and providers[default_provider].provider in WEB_FETCH_PROVIDERS
     ):
-        # An omitted web.fetch reuses web.search when that provider can fetch;
-        # an explicit "fetch": false disables the fallback.
-        fetch_config = search_config
-    return search_config, fetch_config
+        # An omitted web.fetch reuses the default search provider when it can fetch.
+        fetch_config = providers[default_provider]
+
+    return search_config, fetch_config, providers, default_provider, tuple(fallback)
 
 
 def _web_provider_config(
@@ -643,6 +755,8 @@ def _web_provider_config(
     where: str,
     *,
     capability: str,
+    enabled: bool = True,
+    require_key: bool = True,
 ) -> WebProviderConfig:
     unknown = sorted(set(data) - _WEB_PROVIDER_KEYS)
     if unknown:
@@ -655,12 +769,119 @@ def _web_provider_config(
         provider = validate_web_provider(provider_raw, capability=capability)
     except ValueError as exc:
         raise ValueError(f"{where}: {exc}") from None
-    api_key = _resolve_web_api_key(data, env, provider, where)
+    api_key, secret_id, secret_key, session_token = _resolve_web_credentials(
+        data, env, provider, where, require_key=require_key
+    )
     base_url = _optional_text(data, "base_url", where)
     timeout = parse_web_timeout(data.get("timeout"), f"{where}.timeout")
+    count_raw = data.get("count")
+    count: int | None = None
+    if count_raw is not None:
+        count = _optional_int(count_raw, "count", where)
+        if count is not None and count > 50:
+            raise ValueError(f"{where}: 'count' must be between 1 and 50")
     if provider not in supported:  # pragma: no cover - validate_web_provider covers this
         raise ValueError(f"{where}: unsupported provider '{provider}'")
-    return WebProviderConfig(provider=provider, api_key=api_key, base_url=base_url, timeout=timeout)
+    return WebProviderConfig(
+        provider=provider,
+        api_key=api_key,
+        base_url=base_url,
+        timeout=timeout,
+        count=count,
+        enabled=enabled,
+        secret_id=secret_id,
+        secret_key=secret_key,
+        session_token=session_token,
+    )
+
+
+def _optional_disabled_key(data: Mapping[str, Any], where: str) -> str:
+    if "api_key" in data:
+        value = data["api_key"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: api_key must be a non-empty string")
+        return value.strip()
+    if "api_key_env" in data:
+        value = data["api_key_env"]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{where}: api_key_env must be a non-empty environment variable name")
+    return ""
+
+
+def _required_secret_text(value: Any, key: str, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{where}: {key} must be a non-empty string")
+    return value.strip()
+
+
+def _resolve_web_credentials(
+    data: Mapping[str, Any],
+    env: Mapping[str, str],
+    provider: str,
+    where: str,
+    *,
+    require_key: bool,
+) -> tuple[str, str, str, str]:
+    """Resolve (api_key, secret_id, secret_key, session_token) for a provider."""
+    if provider != "tencent":
+        present = sorted(set(data) & _WEB_SECRET_KEYS)
+        if present:
+            raise ValueError(f"{where}: {', '.join(present)} only applies to provider 'tencent'")
+        if require_key:
+            return _resolve_web_api_key(data, env, provider, where), "", "", ""
+        return _optional_disabled_key(data, where), "", "", ""
+
+    api_key = ""
+    if "api_key" in data:
+        api_key = _required_secret_text(data["api_key"], "api_key", where)
+    elif "api_key_env" in data:
+        name = _required_secret_text(data["api_key_env"], "api_key_env", where)
+        if require_key:
+            value = env.get(name)
+            if not value:
+                raise ValueError(f"{where}: api_key_env '{name}' is not set")
+            api_key = value.strip()
+    elif require_key:
+        for candidate in WEB_PROVIDER_API_KEY_ENV.get(provider, ()):
+            value = env.get(candidate)
+            if value:
+                api_key = value.strip()
+                break
+
+    def secret(explicit_key: str, env_key: str | None, conventional: tuple[str, ...]) -> str:
+        if explicit_key in data:
+            return _required_secret_text(data[explicit_key], explicit_key, where)
+        if env_key and env_key in data:
+            name = _required_secret_text(data[env_key], env_key, where)
+            if not require_key:
+                return ""
+            value = env.get(name)
+            if not value:
+                raise ValueError(f"{where}: {env_key} '{name}' is not set")
+            return value.strip()
+        if not require_key:
+            return ""
+        for candidate in conventional:
+            value = env.get(candidate)
+            if value:
+                return value.strip()
+        return ""
+
+    secret_id = secret("secret_id", "secret_id_env", WEB_PROVIDER_SECRET_ID_ENV.get(provider, ()))
+    secret_key = secret("secret_key", "secret_key_env", WEB_PROVIDER_SECRET_KEY_ENV.get(provider, ()))
+    session_token = secret("session_token", None, WEB_PROVIDER_SESSION_TOKEN_ENV.get(provider, ()))
+    if require_key and not api_key and not (secret_id and secret_key):
+        if secret_id or secret_key:
+            missing = "secret_key" if secret_id else "secret_id"
+            raise ValueError(
+                f"{where}: no credentials for provider 'tencent': missing {missing}; set both "
+                "TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY, or TENCENT_SEARCH_API_KEY"
+            )
+        raise ValueError(
+            f"{where}: no credentials for provider 'tencent'; set TENCENT_SEARCH_API_KEY "
+            "(service API key) or TENCENTCLOUD_SECRET_ID and TENCENTCLOUD_SECRET_KEY (TC3 signing)"
+        )
+    return api_key, secret_id, secret_key, session_token
 
 
 def _resolve_web_api_key(data: Mapping[str, Any], env: Mapping[str, str], provider: str, where: str) -> str:

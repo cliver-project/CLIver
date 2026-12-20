@@ -124,7 +124,7 @@ def test_deepseek_search_request_and_response(monkeypatch):
             "results": [
                 {
                     "rerank_score": 2.4,
-                    "title": "环评公示",
+                    "title": "示例文档",
                     "url": "https://example.test/doc",
                     "snippet": "短摘要",
                     "summary": "长摘要内容",
@@ -152,9 +152,20 @@ def test_deepseek_search_request_and_response(monkeypatch):
         "localization": "1.2.3.4",
     }
     assert timeout == 30.0
+    item = {
+        "rerank_score": 2.4,
+        "title": "示例文档",
+        "url": "https://example.test/doc",
+        "snippet": "短摘要",
+        "summary": "长摘要内容",
+        "content": "页面正文",
+        "site_name": "Example",
+        "date": "2026-06-01T00:00:00+00:00",
+        "authority": 3,
+    }
     assert results == [
         WebSearchResult(
-            title="环评公示",
+            title="示例文档",
             url="https://example.test/doc",
             snippet="短摘要",
             summary="长摘要内容",
@@ -162,6 +173,9 @@ def test_deepseek_search_request_and_response(monkeypatch):
             site_name="Example",
             date="2026-06-01T00:00:00+00:00",
             score=2.4,
+            published_at="2026-06-01T00:00:00+00:00",
+            source="Example",
+            metadata={"authority": 3, "raw": item},
         )
     ]
 
@@ -277,7 +291,7 @@ def test_brave_serper_and_bocha_search_parsing(monkeypatch):
     assert serper[0].url == "https://serper.test/item"
 
     bocha_request, _ = recorder.requests[2]
-    assert bocha_request.full_url == "https://api.bochaai.com/v1/web-search"
+    assert bocha_request.full_url == "https://api.bocha.cn/v1/web-search"
     assert _header(bocha_request, "Authorization") == "Bearer dummy-key"
     assert bocha[0].title == "Bocha result"
     assert bocha[0].summary == "bocha summary"
@@ -350,7 +364,7 @@ def test_provider_network_error_and_invalid_json(monkeypatch):
         raise urllib.error.URLError("Connection reset by peer")
 
     monkeypatch.setattr(web.urllib.request, "urlopen", reset_urlopen)
-    provider = create_web_provider("deepseek", api_key="dummy")
+    provider = create_web_provider("deepseek", api_key="dummy", max_retries=0)
     with pytest.raises(WebProviderError, match="could not reach"):
         provider.search("query")
 

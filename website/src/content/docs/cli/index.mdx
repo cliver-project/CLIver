@@ -150,43 +150,59 @@ the listing. `--json` prints one JSON object for either command.
 ### Web search and fetch APIs
 
 `WebSearch` (and the `WebFetch` fallback) use JSON APIs instead of scraping search-engine HTML
-pages, so captchas and connection resets from the default search engine no longer block web
-lookups. Configure a provider under `web` in `{config_dir}/config.json` (or the project config):
+pages. Providers: `deepseek` (Search & Fetch), `tavily` (Search & Extract), `bocha` (Web
+Search), `tencent` (Yuanbao Search / WSA SearchPro), `brave`, and `serper` (search only).
+Default key variables: `DEEPSEEK_API_KEY`, `TAVILY_API_KEY`, `BOCHA_API_KEY`,
+`TENCENT_SEARCH_API_KEY` (or `TENCENTCLOUD_WSA_APIKEY`) or `TENCENTCLOUD_SECRET_ID` +
+`TENCENTCLOUD_SECRET_KEY` for TC3 signing, `BRAVE_API_KEY`, and `SERPER_API_KEY`.
+
+Configure one or more providers under `web` in `{config_dir}/config.json` (or the project
+config). The multi-provider form selects a default and optional fallbacks:
 
 ```json
 {
   "web": {
-    "search": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"},
-    "fetch": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}
+    "default_provider": "tencent",
+    "fallback": ["bocha"],
+    "providers": {
+      "tencent": {"api_key_env": "TENCENT_SEARCH_API_KEY", "count": 10},
+      "bocha": {"api_key_env": "BOCHA_API_KEY", "count": 10},
+      "deepseek": {"api_key_env": "DEEPSEEK_API_KEY"}
+    }
   }
 }
 ```
 
-A shared block (`"web": {"provider": "deepseek", "api_key_env": "DEEPSEEK_API_KEY"}`) configures
-both capabilities; set a section to `false` to disable it. Providers: `deepseek` (Search &
-Fetch; default key `DEEPSEEK_API_KEY`), `tavily` (Search & Extract; `TAVILY_API_KEY`), and
-`brave` (`BRAVE_API_KEY`) / `serper` (`SERPER_API_KEY`) / `bocha` (`BOCHA_API_KEY`) for search
-only. Each section also accepts `api_key`, `base_url`, and `timeout` (seconds).
+Each provider entry accepts `enabled`, `api_key`, `api_key_env`, `base_url`, `timeout`
+(seconds), and `count` (default result count); `tencent` also accepts `secret_id` /
+`secret_id_env`, `secret_key` / `secret_key_env`, and `session_token` for TC3. Disabled entries
+need no credentials. `fallback` is tried
+only on retryable failures (timeout, connection error, HTTP 429, or 5xx); an explicitly selected
+`provider` in the tool call never falls back. The legacy single-provider form
+(`web.search` / `web.fetch`, with an optional shared root block and `false` to disable a section)
+is merged into the same registry. An omitted `web.fetch` reuses the default search provider when
+it supports fetching (`deepseek` or `tavily`). The `WebSearch` tool also accepts per-call
+normalized options and a `provider_options` JSON object (for example Tencent `industry`, `mode`,
+`switch`, and `deeplinks`, or Bocha `summary`), so the agent can choose filters at call time
+without configuration.
 
-Environment variables override the config file and enable the tools without editing JSON:
+Environment variables override the config default and enable the tools without editing JSON:
 
 ```bash
-export CLIVER_SEARCH_PROVIDER=deepseek   # deepseek, tavily, brave, serper, bocha
-export CLIVER_FETCH_PROVIDER=deepseek    # optional: deepseek or tavily; defaults to search provider
+export CLIVER_SEARCH_PROVIDER=tencent   # deepseek, tavily, brave, serper, bocha, tencent
+export CLIVER_FETCH_PROVIDER=deepseek   # optional: deepseek or tavily; defaults to search provider
 # optional: CLIVER_SEARCH_API_KEY, CLIVER_FETCH_API_KEY,
+#           CLIVER_SEARCH_SECRET_ID, CLIVER_SEARCH_SECRET_KEY, CLIVER_SEARCH_SESSION_TOKEN,
 #           CLIVER_SEARCH_BASE_URL, CLIVER_FETCH_BASE_URL,
 #           CLIVER_SEARCH_TIMEOUT, CLIVER_FETCH_TIMEOUT
 ```
 
 Without an explicit key variable (`CLIVER_SEARCH_API_KEY` / `CLIVER_FETCH_API_KEY`), the
-provider's conventional variable such as `DEEPSEEK_API_KEY` is used. When
-`CLIVER_FETCH_PROVIDER` is unset, the page-fetch fallback uses `CLIVER_SEARCH_PROVIDER`
-when that provider supports fetching (`deepseek` or `tavily`), with `CLIVER_FETCH_*`
-variables overriding the search-side values; the same rule applies to an omitted
-`web.fetch` config section. `WebSearch` is registered
-only when a search provider is configured and never falls back to HTML scraping; `WebFetch`
-still fetches directly first and retries through the configured fetch API when the direct
-request fails.
+provider's conventional variable is used. `WebSearch` is registered only when a search provider
+is configured; it never scrapes HTML. `WebFetch` still fetches directly first and retries through
+the configured fetch API on failure. See
+[Web Search Providers](../../guides/web-search/) for the full option matrix, Tencent/Bocha/DeepSeek
+details, error/retry behavior, and how to add a provider.
 
 ### Interactive REPL
 
