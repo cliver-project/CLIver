@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`cliver`: MCP inspection and direct actions** — `cliver mcp --server NAME` scopes the
+  listing or an action to one configured server; `--resources` and `--prompts` list resource
+  and prompt metadata alongside the existing `--tools` listing (without starting unrelated
+  servers). Direct debugging commands `--call TOOL`, `--read-resource URI`, and
+  `--get-prompt NAME` (with JSON `--args`) run against one server, print readable or `--json`
+  output, and exit nonzero on failure.
+
 ## [0.3.6] - 2026-12-20
 
 ### Added

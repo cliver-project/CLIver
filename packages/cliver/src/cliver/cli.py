@@ -27,11 +27,17 @@ from cliver.app import (
 )
 from cliver.config import CLIConfig, MCPSelection, create_mcp_client, load_config
 from cliver.listing import (
+    attach_prompts,
+    attach_resources,
     attach_tools,
+    call_server_tool,
     format_servers,
     format_skills,
     list_servers,
     list_skills,
+    narrow_selection,
+    read_server_resource,
+    render_server_prompt,
     servers_payload,
     skills_payload,
 )
@@ -65,7 +71,14 @@ def build_parser() -> argparse.ArgumentParser:
             "  cliver embed TEXT... embed texts from arguments, --text-file, or stdin\n"
             "  cliver rerank QUERY DOC... rank documents against a query\n"
             "  cliver skills        list available skills\n"
-            "  cliver mcp [--tools] list mounted MCP servers; --tools connects to list tools\n"
+            "  cliver mcp [--server NAME] [--tools|--resources|--prompts] [--json]\n"
+            "                      list mounted MCP servers or one server's metadata\n"
+            "  cliver mcp --server NAME --call TOOL [--args JSON]\n"
+            "                      call an MCP tool directly\n"
+            "  cliver mcp --server NAME --read-resource URI\n"
+            "                      read an MCP resource directly\n"
+            "  cliver mcp --server NAME --get-prompt NAME [--args JSON]\n"
+            "                      render an MCP prompt directly\n"
             '  cliver chat "..."    force a chat prompt that starts with a command word\n'
             "\n"
             "media and embed/rerank models come from the JSON configuration (models.image,\n"
@@ -120,10 +133,38 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--text-file", help="embed: read texts from a file, one text per line")
     parser.add_argument("--doc-file", help="rerank: read documents from a JSON array or JSONL file")
     parser.add_argument("--top-k", type=int, help="rerank: keep only the top K documents")
-    parser.add_argument(
+    mcp_action = parser.add_mutually_exclusive_group()
+    mcp_action.add_argument(
         "--tools",
         action="store_true",
         help="mcp: connect to each server and list its tools (off by default)",
+    )
+    mcp_action.add_argument(
+        "--resources",
+        action="store_true",
+        help="mcp: connect to each server and list resource metadata",
+    )
+    mcp_action.add_argument(
+        "--prompts",
+        action="store_true",
+        help="mcp: connect to each server and list prompt metadata",
+    )
+    mcp_action.add_argument("--call", metavar="TOOL", help="mcp: call TOOL on --server with --args JSON")
+    mcp_action.add_argument(
+        "--read-resource",
+        metavar="URI",
+        help="mcp: read resource URI from --server",
+    )
+    mcp_action.add_argument(
+        "--get-prompt",
+        metavar="NAME",
+        help="mcp: render prompt NAME from --server with --args JSON",
+    )
+    parser.add_argument("--server", metavar="NAME", help="mcp: select one configured server")
+    parser.add_argument(
+        "--args",
+        metavar="JSON",
+        help="mcp: JSON object of arguments for --call or --get-prompt",
     )
     parser.add_argument("--json", action="store_true", help="embed/rerank/skills/mcp: print one JSON object")
     parser.add_argument("--cwd", help="working directory and project skill root")
@@ -162,8 +203,19 @@ def main(argv: list[str] | None = None) -> int:
         # prompts that start with a command word.
         words = words[1:]
 
-    if args.tools and listing_command != "mcp":
-        parser.error("--tools only applies to the mcp command")
+    mcp_only_flags = (
+        ("--tools", args.tools),
+        ("--resources", args.resources),
+        ("--prompts", args.prompts),
+        ("--server", args.server is not None),
+        ("--call", args.call is not None),
+        ("--read-resource", args.read_resource is not None),
+        ("--get-prompt", args.get_prompt is not None),
+        ("--args", args.args is not None),
+    )
+    for flag, used in mcp_only_flags:
+        if used and listing_command != "mcp":
+            parser.error(f"{flag} only applies to the mcp command")
     if args.max_iterations is not None and args.max_iterations <= 0:
         parser.error("--max-iterations must be a positive integer")
 
@@ -193,6 +245,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.skill:
         parser.error(f"--skill does not apply to {utility_command}")
 
+    mcp_arguments: dict = {}
+    if listing_command == "mcp":
+        mcp_arguments = _parse_mcp_command_args(parser, args)
+
     # Configuration problems are user errors, not crashes: report them as a
     # one-line CLI error (exit 2) instead of a traceback.
     try:
@@ -206,8 +262,8 @@ def main(argv: list[str] | None = None) -> int:
                 listing_command,
                 config,
                 cwd=Path.cwd(),
-                tools=args.tools,
-                as_json=args.json,
+                args=args,
+                mcp_arguments=mcp_arguments,
             )
         if utility_command is not None:
             _, binding = media.binding_for(config, utility_command)
@@ -594,39 +650,204 @@ def _report_mcp(selection: MCPSelection) -> None:
         print(f"cliver: mcp: {selection.summary}", file=sys.stderr)
 
 
+def _parse_mcp_command_args(parser, args) -> dict:
+    direct = (
+        ("--call", args.call),
+        ("--read-resource", args.read_resource),
+        ("--get-prompt", args.get_prompt),
+    )
+    for flag, value in direct:
+        if value is not None and not args.server:
+            parser.error(f"{flag} requires --server")
+        if value is not None and not value.strip():
+            parser.error(f"{flag} needs a non-empty value")
+    if args.args is not None and args.call is None and args.get_prompt is None:
+        parser.error("--args requires --call or --get-prompt")
+    if args.args is None:
+        return {}
+    try:
+        value = json.loads(args.args)
+    except json.JSONDecodeError as exc:
+        parser.error(f"--args is not valid JSON: {exc}")
+    if not isinstance(value, dict):
+        parser.error("--args must be a JSON object")
+    if args.get_prompt is not None and any(not isinstance(item, str) for item in value.values()):
+        parser.error("--args values for --get-prompt must be strings")
+    return value
+
+
 def _run_listing_command(
     parser,
     command: str,
     config: CLIConfig,
     *,
     cwd: Path,
-    tools: bool,
-    as_json: bool,
+    args,
+    mcp_arguments: dict | None = None,
 ) -> int:
-    """List the effective skills or the selected MCP servers, without an agent."""
+    """List the effective skills or inspect the selected MCP servers, without an agent."""
     if command == "skills":
         entries = list_skills(config, cwd=cwd)
-        if as_json:
+        if args.json:
             print(json.dumps(skills_payload(entries), ensure_ascii=False))
         else:
             for line in format_skills(entries):
                 print(line)
         return 0
+    return _run_mcp_command(parser, config, cwd=cwd, args=args, arguments=mcp_arguments or {})
 
+
+def _run_mcp_command(parser, config: CLIConfig, *, cwd: Path, args, arguments: dict) -> int:
     selection = create_mcp_client(config, cwd=cwd)
     _report_mcp_problems(selection.problems)
+    if args.server is not None and args.server not in selection.servers:
+        available = ", ".join(selection.servers) or "none"
+        parser.exit(2, f"{parser.prog}: error: unknown MCP server '{args.server}' (available: {available})\n")
     entries = list_servers(selection)
-    if tools:
+    if args.server is not None:
+        entries = [entry for entry in entries if entry.name == args.server]
+
+    if args.call is not None or args.read_resource is not None or args.get_prompt is not None:
+        return _run_mcp_action(parser, selection, args, arguments)
+
+    action = None
+    if args.tools:
+        if args.server is not None and len(selection.servers) > 1:
+            selection = narrow_selection(selection, args.server)
+        action = attach_tools(selection, entries)
+    elif args.resources:
+        action = attach_resources(selection, entries)
+    elif args.prompts:
+        action = attach_prompts(selection, entries)
+    if action is not None:
         try:
-            entries = asyncio.run(attach_tools(selection, entries))
+            entries = asyncio.run(action)
         except KeyboardInterrupt:
             print(f"{parser.prog}: interrupted", file=sys.stderr)
             return 130
-    if as_json:
-        print(json.dumps(servers_payload(entries, include_tools=tools), ensure_ascii=False))
+
+    if args.json:
+        print(
+            json.dumps(
+                servers_payload(
+                    entries,
+                    include_tools=args.tools,
+                    include_resources=args.resources,
+                    include_prompts=args.prompts,
+                ),
+                ensure_ascii=False,
+            )
+        )
     else:
-        for line in format_servers(entries, include_tools=tools):
+        for line in format_servers(
+            entries,
+            include_tools=args.tools,
+            include_resources=args.resources,
+            include_prompts=args.prompts,
+        ):
             print(line)
+    return 0
+
+
+def _run_mcp_action(parser, selection: MCPSelection, args, arguments: dict) -> int:
+    server = args.server
+    try:
+        if args.call is not None:
+            items = asyncio.run(call_server_tool(selection, server, args.call, arguments))
+            return _emit_mcp_tool_result(parser, server, args.call, items, as_json=args.json)
+        if args.read_resource is not None:
+            items = asyncio.run(read_server_resource(selection, server, args.read_resource))
+            return _emit_mcp_resource_result(parser, server, args.read_resource, items, as_json=args.json)
+        items = asyncio.run(render_server_prompt(selection, server, args.get_prompt, arguments))
+        return _emit_mcp_prompt_result(parser, server, args.get_prompt, arguments, items, as_json=args.json)
+    except KeyboardInterrupt:
+        print(f"{parser.prog}: interrupted", file=sys.stderr)
+        return 130
+
+
+def _first_error(items: list[dict]) -> str | None:
+    for item in items:
+        if isinstance(item, dict) and "error" in item:
+            return str(item["error"])
+    return None
+
+
+def _emit_mcp_error(parser, payload: dict, error: str, *, as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(f"{parser.prog}: error: {error}", file=sys.stderr)
+    return 1
+
+
+def _emit_mcp_tool_result(parser, server: str, tool: str, items: list[dict], *, as_json: bool) -> int:
+    error = _first_error(items)
+    if error is not None:
+        payload = {"server": server, "tool": tool, "error": error}
+        return _emit_mcp_error(parser, payload, error, as_json=as_json)
+    if as_json:
+        print(json.dumps({"server": server, "tool": tool, "content": items}, ensure_ascii=False))
+    else:
+        for block in items:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                print(block["text"])
+            else:
+                print(json.dumps(block, ensure_ascii=False))
+    return 0
+
+
+def _emit_mcp_resource_result(parser, server: str, uri: str, items: list[dict], *, as_json: bool) -> int:
+    error = _first_error(items)
+    if error is not None:
+        payload = {"server": server, "uri": uri, "error": error}
+        return _emit_mcp_error(parser, payload, error, as_json=as_json)
+    contents: list[dict] = []
+    for item in items:
+        values = item.get("contents") if isinstance(item, dict) else None
+        if isinstance(values, list):
+            contents.extend(values)
+    if as_json:
+        print(json.dumps({"server": server, "uri": uri, "contents": contents}, ensure_ascii=False))
+    else:
+        for content in contents:
+            if isinstance(content, dict) and isinstance(content.get("text"), str):
+                print(content["text"])
+            else:
+                print(json.dumps(content, ensure_ascii=False))
+    return 0
+
+
+def _emit_mcp_prompt_result(
+    parser,
+    server: str,
+    prompt: str,
+    arguments: dict,
+    items: list[dict],
+    *,
+    as_json: bool,
+) -> int:
+    error = _first_error(items)
+    if error is not None:
+        payload = {"server": server, "prompt": prompt, "error": error}
+        return _emit_mcp_error(parser, payload, error, as_json=as_json)
+    result = next((item for item in items if isinstance(item, dict)), {})
+    if as_json:
+        payload = {"server": server, "prompt": prompt, "arguments": arguments, "result": result}
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+    messages = result.get("messages")
+    for message in messages if isinstance(messages, list) else []:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role", "prompt"))
+        content = message.get("content")
+        if isinstance(content, dict) and isinstance(content.get("text"), str):
+            text = content["text"]
+        elif isinstance(content, str):
+            text = content
+        else:
+            text = json.dumps(content, ensure_ascii=False)
+        print(f"{role}: {text}")
     return 0
 
 

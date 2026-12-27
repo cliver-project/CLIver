@@ -12,15 +12,21 @@ from cliver.listing import (
     ServerEntry,
     SkillEntry,
     ToolEntry,
+    attach_prompts,
+    attach_resources,
     attach_tools,
+    call_server_tool,
     format_servers,
     format_skills,
     list_servers,
     list_skills,
+    narrow_selection,
+    read_server_resource,
+    render_server_prompt,
     servers_payload,
     skills_payload,
 )
-from cliver_core.mcp import MCPServerProvenance
+from cliver_core.mcp import MCPClient, MCPServerProvenance
 
 
 def write_skill(root: Path, name: str, description: str) -> Path:
@@ -34,11 +40,28 @@ def write_skill(root: Path, name: str, description: str) -> Path:
 
 
 class FakeMCPClient:
-    def __init__(self, tools: dict[str, list], errors: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        tools: dict[str, list],
+        errors: dict[str, str] | None = None,
+        *,
+        resources: dict[str, list[dict]] | None = None,
+        prompts: dict[str, list[dict]] | None = None,
+        call_result: list[dict] | None = None,
+        resource_result: list[dict] | None = None,
+        prompt_result: list[dict] | None = None,
+    ) -> None:
         self.tools = tools
+        self.errors = errors or {}
         self.start_errors = errors or {}
+        self.resources = resources or {}
+        self.prompts = prompts or {}
+        self.call_result = call_result or []
+        self.resource_result = resource_result or []
+        self.prompt_result = prompt_result or []
         self.started = False
         self.closed = False
+        self.requests: list[tuple] = []
 
     async def start(self) -> None:
         self.started = True
@@ -49,6 +72,40 @@ class FakeMCPClient:
         for name in names:
             result.extend(self.tools.get(name, []))
         return result
+
+    async def list_resources(self, servers=None):
+        names = list(self.resources) if servers is None else list(servers)
+        self.requests.append(("list_resources", names))
+        result = []
+        for name in names:
+            if name in self.errors:
+                result.append({"server": name, "error": self.errors[name]})
+            else:
+                result.append({"server": name, "resources": list(self.resources.get(name, []))})
+        return result
+
+    async def list_prompts(self, servers=None):
+        names = list(self.prompts) if servers is None else list(servers)
+        self.requests.append(("list_prompts", names))
+        result = []
+        for name in names:
+            if name in self.errors:
+                result.append({"server": name, "error": self.errors[name]})
+            else:
+                result.append({"server": name, "prompts": list(self.prompts.get(name, []))})
+        return result
+
+    async def call_tool(self, full_name, args):
+        self.requests.append(("call_tool", full_name, args))
+        return self.call_result
+
+    async def read_resource(self, server, uri):
+        self.requests.append(("read_resource", server, uri))
+        return self.resource_result
+
+    async def get_prompt(self, server, name, arguments=None):
+        self.requests.append(("get_prompt", server, name, arguments))
+        return self.prompt_result
 
     async def close(self) -> None:
         self.closed = True
@@ -222,3 +279,141 @@ def test_attach_tools_without_a_client_returns_the_entries() -> None:
     selection = selection_with()
 
     assert asyncio.run(attach_tools(selection, [entry])) == [entry]
+
+
+def test_attach_resources_lists_metadata_and_errors() -> None:
+    resource = {
+        "uri": "test://demo",
+        "name": "demo",
+        "description": "A demo resource",
+        "mime_type": "text/plain",
+    }
+    client = FakeMCPClient({}, errors={"fs": "connection refused"}, resources={"docs": [resource]})
+    selection = selection_with(
+        client=client,
+        servers={
+            "fs": {"transport": "stdio", "command": "missing"},
+            "docs": {"transport": "streamable-http", "url": "https://example.test/mcp"},
+        },
+        provenance={
+            "fs": MCPServerProvenance("fs", "explicit", None),
+            "docs": MCPServerProvenance("docs", "explicit", None),
+        },
+    )
+
+    entries = asyncio.run(attach_resources(selection, list_servers(selection)))
+
+    assert client.started is False
+    assert client.closed is True
+    assert client.requests == [("list_resources", ["fs", "docs"])]
+    by_name = {entry.name: entry for entry in entries}
+    assert by_name["docs"].resources == (resource,)
+    assert by_name["docs"].error is None
+    assert by_name["fs"].error == "connection refused"
+    assert format_servers(entries, include_resources=True) == [
+        "fs  stdio  missing  (config)",
+        "  error: connection refused",
+        "docs  streamable-http  https://example.test/mcp  (config)",
+        "  test://demo  demo  (text/plain)  A demo resource",
+    ]
+    payload = servers_payload(entries, include_resources=True)["servers"]
+    assert payload[0]["error"] == "connection refused"
+    assert "resources" not in payload[0]
+    assert payload[1]["resources"] == [resource]
+
+
+def test_attach_prompts_lists_metadata() -> None:
+    prompt = {
+        "name": "greet",
+        "description": "Greeting",
+        "arguments": [{"name": "who", "description": "Whom", "required": True}],
+    }
+    client = FakeMCPClient({}, prompts={"docs": [prompt]})
+    selection = selection_with(
+        client=client,
+        servers={
+            "docs": {"transport": "streamable-http", "url": "https://example.test/mcp"},
+            "quiet": {"transport": "streamable-http", "url": "https://quiet.test/mcp"},
+        },
+        provenance={
+            "docs": MCPServerProvenance("docs", "explicit", None),
+            "quiet": MCPServerProvenance("quiet", "explicit", None),
+        },
+    )
+
+    entries = asyncio.run(attach_prompts(selection, list_servers(selection)))
+
+    assert client.started is False
+    assert client.closed is True
+    assert format_servers(entries, include_prompts=True) == [
+        "docs  streamable-http  https://example.test/mcp  (config)",
+        "  greet  Greeting  args: who (required: Whom)",
+        "quiet  streamable-http  https://quiet.test/mcp  (config)",
+        "  (no prompts)",
+    ]
+    payload = servers_payload(entries, include_prompts=True)["servers"]
+    assert payload[0]["prompts"] == [prompt]
+    assert payload[1]["prompts"] == []
+
+
+def test_narrow_selection_keeps_only_the_requested_server() -> None:
+    selection = selection_with(
+        client=object(),
+        servers={
+            "fs": {"transport": "stdio", "command": "echo"},
+            "docs": {"transport": "streamable-http", "url": "https://example.test/mcp"},
+        },
+        provenance={
+            "fs": MCPServerProvenance("fs", "explicit", None),
+            "docs": MCPServerProvenance("docs", "explicit", None),
+        },
+    )
+
+    narrowed = narrow_selection(selection, "docs")
+
+    assert narrowed.servers == {"docs": selection.servers["docs"]}
+    assert narrowed.provenance == {"docs": selection.provenance["docs"]}
+    assert isinstance(narrowed.client, MCPClient)
+    assert narrowed.client is not selection.client
+    single = selection_with(client=object(), servers={"docs": selection.servers["docs"]})
+    assert narrow_selection(single, "docs") is single
+
+
+def test_direct_mcp_helpers_call_and_close_the_client() -> None:
+    client = FakeMCPClient(
+        {},
+        call_result=[{"type": "text", "text": "echo: hi"}],
+        resource_result=[{"contents": [{"uri": "test://demo", "text": "demo body"}]}],
+        prompt_result=[{"description": "Greeting", "messages": [{"role": "user", "content": {"text": "Hello"}}]}],
+    )
+    selection = selection_with(client=client)
+
+    assert asyncio.run(call_server_tool(selection, "docs", "search", {"q": "x"})) == [
+        {"type": "text", "text": "echo: hi"}
+    ]
+    assert asyncio.run(read_server_resource(selection, "docs", "test://demo")) == [
+        {"contents": [{"uri": "test://demo", "text": "demo body"}]}
+    ]
+    assert asyncio.run(render_server_prompt(selection, "docs", "greet", {"who": "cliver"})) == [
+        {"description": "Greeting", "messages": [{"role": "user", "content": {"text": "Hello"}}]}
+    ]
+    assert client.requests == [
+        ("call_tool", "mcp__docs__search", {"q": "x"}),
+        ("read_resource", "docs", "test://demo"),
+        ("get_prompt", "docs", "greet", {"who": "cliver"}),
+    ]
+    assert client.closed is True
+
+
+def test_direct_mcp_helpers_without_a_client_return_errors() -> None:
+    selection = selection_with()
+
+    assert asyncio.run(call_server_tool(selection, "docs", "search", {})) == [
+        {"error": "MCP server 'docs' is not available"}
+    ]
+    assert asyncio.run(read_server_resource(selection, "docs", "test://demo")) == [
+        {"error": "MCP server 'docs' is not available"}
+    ]
+    assert asyncio.run(render_server_prompt(selection, "docs", "greet", {})) == [
+        {"error": "MCP server 'docs' is not available"}
+    ]

@@ -121,7 +121,7 @@ config file.
 Alibaba Bailian rerank uses its native wire; set `provider: "dashscope"` and a `gte-rerank-v2`
 model — no `path` is needed, and the nested `input`/`parameters` body is handled by the provider.
 
-### Listing skills and MCP servers
+### Listing skills and inspecting MCP servers
 
 `skills` and `mcp` show what the CLI can do in the current configuration. Like `embed` and
 `rerank`, they need no chat model or API key and honor `--config`, `--cwd`, and
@@ -143,9 +143,32 @@ warnings go to stderr, and `env`/`headers` values and URL query parameters are m
 listing.
 
 By default `cliver mcp` only reads configuration — it starts no processes and makes no network
-calls. Pass `--tools` to connect to each selected server and list its tool names and
-descriptions; an unreachable server is reported on its own line and does not fail the rest of
-the listing. `--json` prints one JSON object for either command.
+calls. `--server NAME` restricts the listing or an action to one configured server; an unknown
+name is a clean error. Pass `--tools`, `--resources`, or `--prompts` to connect and list that
+metadata (they are mutually exclusive). Without `--server` the metadata listing covers every
+selected server; with `--server` only that server is contacted (and for `--tools`, only that
+server's tools are discovered). An unreachable server is reported on its own line and does not
+fail the rest of the listing. Tools list name and description (and include `input_schema` in
+`--json` when available); resources list URI, name, MIME type, and description; prompts list
+name, description, and argument metadata.
+
+You can also call tools and read resources or prompts directly for debugging:
+
+```bash
+uv run cliver mcp --server docs --call echo --args '{"message": "hi"}'
+uv run cliver mcp --server docs --read-resource test://demo
+uv run cliver mcp --server docs --get-prompt greet --args '{"who": "cliver"}'
+```
+
+Direct actions require `--server`. `--call TOOL` takes the short server-local tool name (the
+name listed by `--tools`, without the `mcp__<server>__` prefix). `--args` is a JSON object for
+tool arguments or string-valued prompt arguments. Text results print as plain text; other
+content blocks print as JSON. Resource reads print each text content body (non-text content as
+JSON). Rendered prompts print one `role: text` line per message. A direct failure exits 1 and
+prints `cliver: error: ...` on stderr; with `--json`, the error is instead returned in the JSON
+object on stdout. `--json` prints one JSON object for listings and direct results (`content`
+for tool calls, `contents` for resource reads, and `result` for rendered prompts). Invalid
+arguments or an unknown server exit 2.
 
 ### Web search and fetch APIs
 
