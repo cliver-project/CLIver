@@ -63,6 +63,7 @@ from cliver_core.run_ids import resolve_run_id
 from cliver_core.run_state import ToolRunState, tool_run_state_scope
 from cliver_core.skill import Skill, SkillError, SkillManager, SkillNotFoundError
 from cliver_core.skill_tools import (
+    ACTIVATE_SKILL_TOOL,
     READ_SKILL_FILE_TOOL,
     SKILL_TOOL_NAMES,
     SkillRunState,
@@ -88,6 +89,14 @@ from cliver_core.structured import (
 from cliver_core.system_one import Question, SystemOneResult
 from cliver_core.timeouts import timeout_after
 from cliver_core.tool import CLIverTool, ToolRegistry
+from cliver_core.trace import (
+    AgentIterationTrace,
+    AgentModelAttemptTrace,
+    RunTraceRecorder,
+    attach_pinned_skill,
+    record_tool_event,
+    trace_scope,
+)
 
 if TYPE_CHECKING:
     from cliver_core.mcp import MCPClient
@@ -159,6 +168,7 @@ class _PreparedSkill:
     system_prompt: str | None
     tool_filter: Callable[[CLIverTool], bool] | None
     execution_policy: ExecutionPolicy | None
+    skill: Skill
 
 
 # App seam: narrow the tools advertised for a call to the candidates relevant
@@ -967,7 +977,7 @@ class AgentCore:
             mcp_servers=mcp_servers,
             execution_policy=execution_policy,
         )
-        return await self.chat(
+        response = await self.chat(
             user_input,
             system_prompt=prepared.system_prompt,
             conversation=conversation,
@@ -986,6 +996,17 @@ class AgentCore:
             run_id=run_id,
             **_on_event_kwargs(on_event),
         )
+        trace = getattr(response, "trace", None)
+        if trace is None:
+            return response
+        skill = prepared.skill
+        enriched = attach_pinned_skill(
+            trace,
+            name=skill.name,
+            source=str(skill.source) if skill.source else None,
+            allowed_tools=skill.allowed_tools,
+        )
+        return response.model_copy(update={"trace": enriched})
 
     async def _stream_skill_impl(
         self,
@@ -1034,6 +1055,16 @@ class AgentCore:
         )
         try:
             async for chunk in iterator:
+                trace = getattr(chunk, "trace", None)
+                if trace is not None:
+                    skill = prepared.skill
+                    enriched = attach_pinned_skill(
+                        trace,
+                        name=skill.name,
+                        source=str(skill.source) if skill.source else None,
+                        allowed_tools=skill.allowed_tools,
+                    )
+                    chunk = chunk.model_copy(update={"trace": enriched})
                 yield chunk
         finally:
             await iterator.aclose()
@@ -1104,6 +1135,7 @@ class AgentCore:
             system_prompt=combined_system,
             tool_filter=tool_filter,
             execution_policy=effective_policy,
+            skill=loaded,
         )
 
     # ── Embedded model APIs (bindings-gated) ──────────────────
@@ -1584,6 +1616,7 @@ class AgentCore:
 
         # One tool-state object per run, shared across every tool batch.
         run_state = ToolRunState()
+        recorder = RunTraceRecorder(run_id)
         # Ordered llm candidates — primary first, then same-purpose fallbacks.
         # ``active`` is sticky for this run: after a switch, later iterations
         # keep using the binding that worked.  Providers are built lazily and
@@ -1593,10 +1626,17 @@ class AgentCore:
 
         iterations = itertools.count() if max_iterations is None else range(max_iterations)
         for _iteration in iterations:
+            advertised_tools = [tool.name for tool in tools]
+            advertised_skills = list(skill_state.advertised) if skill_state is not None else []
+            active_skill = (
+                skill_state.active.name if skill_state is not None and skill_state.active is not None else None
+            )
+            compacted = False
             # The context-window seam runs once per iteration, before the
             # failover retries: every binding in this iteration sees the same
             # history.
             if context_compactor is not None:
+                before_compaction = messages
                 messages = await self._compact_history(
                     context_compactor,
                     messages,
@@ -1606,6 +1646,8 @@ class AgentCore:
                     last_usage=last_usage,
                     record_usage=record_usage,
                 )
+                compacted = messages is not before_compaction
+            attempts: list[AgentModelAttemptTrace] = []
             while True:
                 binding = candidates[active]
                 request = CLIverRequest(
@@ -1615,20 +1657,59 @@ class AgentCore:
                     options={**binding.params, **options},
                     run_id=run_id,
                 )
+                attempt_started = time.monotonic()
+                provider_name: str | None = None
                 try:
                     # The lease keeps a rotated-out provider open for exactly
                     # the duration of this model call.
                     async with binding.lease_provider() as provider:
+                        provider_name = provider.provider_name()
                         response = await provider.chat(request)
                 except ProviderError as exc:
+                    attempts.append(
+                        AgentModelAttemptTrace(
+                            model=binding.model,
+                            provider=provider_name,
+                            outcome="error",
+                            latency_ms=(time.monotonic() - attempt_started) * 1000,
+                            error=str(exc),
+                            retryable=exc.retryable,
+                        )
+                    )
                     if exc.retryable and active + 1 < len(candidates):
                         active += 1
                         continue
                     raise
+                attempts.append(
+                    AgentModelAttemptTrace(
+                        model=binding.model,
+                        provider=provider_name,
+                        outcome="completed",
+                        latency_ms=(time.monotonic() - attempt_started) * 1000,
+                    )
+                )
                 break
             total_usage = _merge_usage(total_usage, response.usage)
             last_usage = response.usage
             msg = response.message
+            tool_calls = msg.tool_calls or []
+            recorder.record_proposed_tool_calls(_iteration, tool_calls)
+            recorder.record_iteration(
+                AgentIterationTrace(
+                    index=_iteration,
+                    model=binding.model,
+                    provider=provider_name,
+                    duration_ms=sum(attempt.latency_ms or 0.0 for attempt in attempts),
+                    usage=response.usage,
+                    advertised_tools=advertised_tools,
+                    advertised_skills=advertised_skills,
+                    active_skill=active_skill,
+                    compacted=compacted,
+                    tool_call_ids=[tc.id for tc in tool_calls],
+                    outcome="tool_calls" if tool_calls else "final_answer",
+                    attempts=attempts,
+                )
+            )
 
             # Collect diagnostic data for this Re-Act iteration
             diagnostic_trace.append(
@@ -1642,19 +1723,25 @@ class AgentCore:
                 }
             )
 
-            if not msg.tool_calls:
+            if not tool_calls:
                 msg.trace = diagnostic_trace
-                return response.model_copy(update={"usage_total": total_usage, "run_id": run_id})
+                return response.model_copy(
+                    update={
+                        "usage_total": total_usage,
+                        "run_id": run_id,
+                        "trace": recorder.build(status="completed", usage_total=total_usage),
+                    }
+                )
 
             messages.append(msg)
             # The policy is ambient around tool execution only — tools are
             # its sole consumer, and a scope that spans yields (streaming)
             # would leak into a consumer that abandons the generator.  The
             # run state is the same object for every batch of this run.
-            with policy_scope(execution_policy), tool_run_state_scope(run_state):
+            with policy_scope(execution_policy), tool_run_state_scope(run_state), trace_scope(recorder):
                 consecutive_errors, consecutive_denials, stop = await self._execute_tool_calls(
                     messages,
-                    msg.tool_calls,
+                    tool_calls,
                     consecutive_errors,
                     consecutive_denials,
                     tools,
@@ -1664,6 +1751,7 @@ class AgentCore:
                     **_on_event_kwargs(on_event),
                 )
             tools = self._narrow_tools_for_active_skill(tools, skill_state)
+            self._record_trace_skill(recorder, skill_state, _iteration, tool_calls)
             if stop:
                 return CLIverResponse(
                     message=CLIverMessage(
@@ -1675,6 +1763,7 @@ class AgentCore:
                     usage=response.usage,
                     usage_total=total_usage,
                     run_id=run_id,
+                    trace=recorder.build(status="stopped", usage_total=total_usage),
                 )
 
         return CLIverResponse(
@@ -1685,6 +1774,7 @@ class AgentCore:
             ),
             usage_total=total_usage,
             run_id=run_id,
+            trace=recorder.build(status="max_iterations", usage_total=total_usage),
         )
 
     # ── Re-Act Loop (streaming) ───────────────────────────────
@@ -1716,6 +1806,7 @@ class AgentCore:
             total_usage = _merge_usage(total_usage, usage)
 
         run_state = ToolRunState()
+        recorder = RunTraceRecorder(run_id)
         # Same sticky same-purpose failover as the non-streaming loop.  A
         # stream may switch bindings only before it has yielded a chunk for
         # this iteration — once bytes reached the consumer, a retry would
@@ -1725,9 +1816,16 @@ class AgentCore:
 
         iterations = itertools.count() if max_iterations is None else range(max_iterations)
         for _iteration in iterations:
+            advertised_tools = [tool.name for tool in tools]
+            advertised_skills = list(skill_state.advertised) if skill_state is not None else []
+            active_skill = (
+                skill_state.active.name if skill_state is not None and skill_state.active is not None else None
+            )
+            compacted = False
             # Same seam placement as the non-streaming loop: once per
             # iteration, before any binding attempt.
             if context_compactor is not None:
+                before_compaction = messages
                 messages = await self._compact_history(
                     context_compactor,
                     messages,
@@ -1737,6 +1835,8 @@ class AgentCore:
                     last_usage=last_usage,
                     record_usage=record_usage,
                 )
+                compacted = messages is not before_compaction
+            attempts: list[AgentModelAttemptTrace] = []
             while True:
                 binding = candidates[active]
                 request = CLIverRequest(
@@ -1751,10 +1851,14 @@ class AgentCore:
                 final_usage: UsageInfo | None = None
                 emitted = False
                 stream_iter: AsyncIterator[CLIverMessageChunk] | None = None
+                attempt_started = time.monotonic()
+                attempt_end: float | None = None
+                provider_name: str | None = None
                 # The lease spans the whole pull sequence, yields included:
                 # the provider (and its HTTP stream) is in use until the
                 # iterator is closed, even while the consumer is parked.
                 async with binding.lease_provider() as provider:
+                    provider_name = provider.provider_name()
                     try:
                         stream_iter = provider.stream(request)
                         async for raw in stream_iter:
@@ -1763,6 +1867,7 @@ class AgentCore:
                                 # message; consumed here, not forwarded.
                                 final_native = raw.native
                                 final_usage = raw.usage
+                                attempt_end = time.monotonic()
                                 continue
                             if raw.content or raw.vendor_ext:
                                 emitted = True
@@ -1771,6 +1876,16 @@ class AgentCore:
                                     vendor_ext=raw.vendor_ext,
                                 )
                     except ProviderError as exc:
+                        attempts.append(
+                            AgentModelAttemptTrace(
+                                model=binding.model,
+                                provider=provider_name,
+                                outcome="error",
+                                latency_ms=(time.monotonic() - attempt_started) * 1000,
+                                error=str(exc),
+                                retryable=exc.retryable,
+                            )
+                        )
                         if exc.retryable and not emitted and active + 1 < len(candidates):
                             active += 1
                             continue
@@ -1783,6 +1898,16 @@ class AgentCore:
                             aclose = getattr(stream_iter, "aclose", None)
                             if aclose is not None:
                                 await aclose()
+                if attempt_end is None:
+                    attempt_end = time.monotonic()
+                attempts.append(
+                    AgentModelAttemptTrace(
+                        model=binding.model,
+                        provider=provider_name,
+                        outcome="completed",
+                        latency_ms=(attempt_end - attempt_started) * 1000,
+                    )
+                )
                 break
 
             if final_native is None:
@@ -1794,6 +1919,23 @@ class AgentCore:
             # passthrough-converts on the next request.
             assistant = CLIverMessage.from_native(final_native, provider.protocol)
             tool_calls = assistant.tool_calls or []
+            recorder.record_proposed_tool_calls(_iteration, tool_calls)
+            recorder.record_iteration(
+                AgentIterationTrace(
+                    index=_iteration,
+                    model=binding.model,
+                    provider=provider_name,
+                    duration_ms=sum(attempt.latency_ms or 0.0 for attempt in attempts),
+                    usage=final_usage,
+                    advertised_tools=advertised_tools,
+                    advertised_skills=advertised_skills,
+                    active_skill=active_skill,
+                    compacted=compacted,
+                    tool_call_ids=[tc.id for tc in tool_calls],
+                    outcome="tool_calls" if tool_calls else "final_answer",
+                    attempts=attempts,
+                )
+            )
 
             # Collect diagnostic data for this streaming iteration.
             # Streaming has no response object — the request echo is built
@@ -1826,6 +1968,7 @@ class AgentCore:
                 yield CLIverMessageChunk(
                     run_id=run_id,
                     vendor_ext={"__llm_trace__": json.dumps(diagnostic_trace)},
+                    trace=recorder.build(status="completed", usage_total=total_usage),
                 )
                 return
 
@@ -1834,7 +1977,7 @@ class AgentCore:
             # Same scoping rule as the non-streaming loop: ambient around
             # tool execution only, never across a yield.  The run state is
             # shared by every batch of this run.
-            with policy_scope(execution_policy), tool_run_state_scope(run_state):
+            with policy_scope(execution_policy), tool_run_state_scope(run_state), trace_scope(recorder):
                 consecutive_errors, consecutive_denials, stop = await self._execute_tool_calls(
                     messages,
                     tool_calls,
@@ -1847,6 +1990,7 @@ class AgentCore:
                     **_on_event_kwargs(on_event),
                 )
             tools = self._narrow_tools_for_active_skill(tools, skill_state)
+            self._record_trace_skill(recorder, skill_state, _iteration, tool_calls)
             if stop:
                 yield CLIverMessageChunk(
                     run_id=run_id,
@@ -1856,6 +2000,7 @@ class AgentCore:
                 yield CLIverMessageChunk(
                     run_id=run_id,
                     vendor_ext={"__llm_trace__": json.dumps(diagnostic_trace)},
+                    trace=recorder.build(status="stopped", usage_total=total_usage),
                 )
                 return
 
@@ -1866,9 +2011,22 @@ class AgentCore:
         yield CLIverMessageChunk(
             run_id=run_id,
             vendor_ext={"__llm_trace__": json.dumps(diagnostic_trace)},
+            trace=recorder.build(status="max_iterations", usage_total=total_usage),
         )
 
     # ── Tool execution (shared by both loops) ─────────────────
+
+    @staticmethod
+    def _record_trace_skill(
+        recorder: RunTraceRecorder,
+        skill_state: SkillRunState | None,
+        iteration: int,
+        tool_calls: Sequence[ToolCall],
+    ) -> None:
+        if skill_state is None or skill_state.active is None:
+            return
+        call_ids = [call.id for call in tool_calls if call.name == ACTIVATE_SKILL_TOOL]
+        recorder.record_activated_skill(skill_state.active, iteration, call_ids)
 
     @staticmethod
     def _narrow_tools_for_active_skill(tools: list[CLIverTool], skill_state: SkillRunState | None) -> list[CLIverTool]:
@@ -2127,7 +2285,9 @@ class AgentCore:
             selected = list(selected)
         elif self.candidate_selector is None:
             selected = sorted(selected, key=lambda skill: skill.name)
-        return format_skill_catalog(selected[: self.skill_summary_limit], total=len(all_skills))
+        shown = selected[: self.skill_summary_limit]
+        skill_state.advertised = [skill.name for skill in shown]
+        return format_skill_catalog(shown, total=len(all_skills))
 
     async def _candidate_pool(
         self,
@@ -2361,6 +2521,7 @@ class AgentCore:
         return [{"error": message}]
 
     async def _emit(self, event: ToolEvent, on_event: EventHandler | None = None) -> None:
+        record_tool_event(event)
         await dispatch_event(self.on_event, event)
         await dispatch_event(on_event, event)
 

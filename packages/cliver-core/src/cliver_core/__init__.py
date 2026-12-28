@@ -54,6 +54,13 @@ from cliver_core.skill import Skill, SkillError, SkillManager, SkillNotFoundErro
 from cliver_core.skill_tools import SkillSearch, SkillSelector
 from cliver_core.structured import StructuredOutputError, StructuredResponse
 from cliver_core.tool import CLIverTool, ToolRegistry, tool
+from cliver_core.trace import (
+    AgentIterationTrace,
+    AgentModelAttemptTrace,
+    AgentRunTrace,
+    AgentSkillTrace,
+    AgentToolCallTrace,
+)
 
 __all__ = [
     "AgentCore",
@@ -82,6 +89,12 @@ __all__ = [
     "tool",
     "EventHandler",
     "MediaContent",
+    # Application-facing agent-run trace
+    "AgentIterationTrace",
+    "AgentModelAttemptTrace",
+    "AgentRunTrace",
+    "AgentSkillTrace",
+    "AgentToolCallTrace",
     # Agent Skills (SKILL.md) loading, run_skill, and model-driven dispatch
     "Skill",
     "SkillError",

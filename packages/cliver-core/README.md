@@ -113,7 +113,11 @@ immediately. Chat is sticky after a switch, and streams switch only before the f
 
 `run_id` correlates inference, tool, and pipeline events; `run_timeout` bounds a whole run
 (preamble, model calls, tools, and handler awaits); `arefresh_credentials()` rebuilds providers
-after a credential rotation. A caller-supplied `context_compactor` can replace history once per
+after a credential rotation. `response.trace` (and the terminal streaming chunk's `chunk.trace`)
+carries an `AgentRunTrace`: a compact per-run record of iterations, advertised tools/skills,
+tool calls, skill activation, model attempts, usage, and status for application-side analysis.
+It is additive; the raw diagnostic trace remains available as well. A caller-supplied
+`context_compactor` can replace history once per
 loop iteration before the model call: return a `CompactionPlan` and core applies it safely, or
 return a full history as an escape hatch. `LlmCompactor` is an opt-in reference policy that is
 never installed automatically.

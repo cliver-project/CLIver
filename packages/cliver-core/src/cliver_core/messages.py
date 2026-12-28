@@ -322,6 +322,10 @@ class CLIverMessageChunk(BaseModel):
     # {"reasoning_content": "I should...", "thinking": "Let me analyze..."}
     native: dict[str, Any] | None = None
     usage: UsageInfo | None = None
+    trace: Any | None = None
+    # Application-facing AgentRunTrace (cliver_core.trace.AgentRunTrace) on the
+    # terminal trace chunk.  Typed as Any here to keep messages.py free of
+    # the trace module import cycle.
 
     def model_dump(self, **kwargs) -> dict:
         kwargs.setdefault("exclude_none", True)

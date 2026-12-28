@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Sequence
 
 from cliver_core.skill import Skill, SkillError, SkillManager
@@ -90,11 +90,13 @@ class SkillRunState:
 
     ``active`` is the skill the model activated; ``narrowed`` records that
     the run's advertised tools were already restricted to its
-    ``allowed-tools``.
+    ``allowed-tools``; ``advertised`` lists the skill names shown in this
+    run's prompt summary.
     """
 
     active: Skill | None = None
     narrowed: bool = False
+    advertised: list[str] = field(default_factory=list)
 
 
 # ── Prompt formatting ─────────────────────────────────────────

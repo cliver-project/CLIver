@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   servers). Direct debugging commands `--call TOOL`, `--read-resource URI`, and
   `--get-prompt NAME` (with JSON `--args`) run against one server, print readable or `--json`
   output, and exit nonzero on failure.
+- **`cliver-core`: application-facing `AgentRunTrace`** — `response.trace` (and the terminal
+  streaming chunk's `chunk.trace`) carries a compact, versioned run trace with correlated
+  iterations, model attempts, advertised tools/skills, tool-call statuses and short previews,
+  skill activation/narrowing, `usage_total`, timing, and run status. Existing events and the
+  raw diagnostic trace remain unchanged.
 
 ## [0.3.6] - 2026-12-20
 

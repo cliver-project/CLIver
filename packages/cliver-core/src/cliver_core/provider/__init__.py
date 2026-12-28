@@ -21,6 +21,7 @@ from cliver_core.media import (
 from cliver_core.messages import CLIverMessage, CLIverMessageChunk, UsageInfo
 from cliver_core.provider.media_shapes import GENERIC_JSON, MediaShape
 from cliver_core.tool import CLIverTool
+from cliver_core.trace import AgentRunTrace
 
 if TYPE_CHECKING:
     from cliver_core.provider.transport import BrandSDK
@@ -107,6 +108,9 @@ class CLIverResponse(BaseModel):
     run_id: str | None = None
     # Set by AgentCore on chat()/stream() responses: the id shared by every
     # event of this run.  Provider-side responses leave it ``None``.
+    trace: AgentRunTrace | None = None
+    # Application-facing AgentRunTrace set by AgentCore on chat()/run_skill()
+    # responses.  Provider-side responses and media calls leave it None.
 
 
 #: ``generate_media(output_handler=...)`` — a sync or async callable that turns

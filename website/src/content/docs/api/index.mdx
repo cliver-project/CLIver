@@ -53,6 +53,7 @@ Non-streaming chat. Returns the final response with its message, usage, and any 
 `response.usage` is the **final model call's** usage. `response.usage_total` is the sum across
 every loop iteration — the intermediate calls that requested tools included — so a whole run
 can be metered without recomputing it from events. Both are `None` when no call reported usage.
+`response.trace` is the compact, application-facing `AgentRunTrace` for the run.
 
 ```python
 response = await agent.chat(
@@ -68,8 +69,9 @@ print(response.message.content)
 
 Streaming chat. Yields content deltas and tool-call chunks as they arrive. The final
 `__llm_trace__` chunk carries the run's diagnostic trace; each iteration entry includes that
-call's `usage`. Streaming has no response object — call `chat()` when a run total
-(`usage_total`) is needed.
+call's `usage`. The same terminal chunk carries the typed `AgentRunTrace` on `chunk.trace`
+(including `usage_total`). Streaming has no response object — call `chat()` when you need a
+response object with the same surface.
 
 ```python
 async for chunk in agent.stream("Write a README"):
@@ -82,6 +84,28 @@ async for chunk in agent.stream("Write a README"):
 ### `await agent.run_skill(name, user_input, **options) → CLIverResponse`
 
 Runs the agent loop with a skill pinned — see [Skills](../core-concepts/skills/).
+
+### Run trace
+
+`AgentRunTrace` is a compact, versioned record of one run for application-side analysis —
+for example checking whether a skill was activated at the right time and whether tool use
+became more focused afterward. It is additive: existing events and the raw diagnostic
+`response.message.trace` / `__llm_trace__` sentinel remain available.
+
+- `response.trace` (non-streaming) and the terminal streaming chunk's `chunk.trace` hold the
+  `AgentRunTrace`.
+- Run fields: `schema_version`, `run_id`, `status` (`completed`, `max_iterations`, or
+  `stopped`), `duration_ms`, `usage_total`.
+- `iterations`: index, model/provider, latency, usage, advertised tool and skill names, active
+  skill, compaction flag, proposed tool-call ids, outcome, and model attempts (including
+  failover/retry errors).
+- `tool_calls`: `tool_call_id`, name, iteration, args, status (`pending`, `completed`, `error`,
+  `denied`), duration, error, and a short result preview.
+- `skills`: pinned vs activated, source, allowed tools, activation iteration/tool-call id, and
+  bundled files read through `ReadSkillFile`.
+
+The default trace does not include full prompts, message bodies, or tool schemas; retain the
+raw diagnostic trace when full request/response detail is needed.
 
 ### Media Methods
 
