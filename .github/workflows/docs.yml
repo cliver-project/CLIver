@@ -60,12 +60,87 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # deploy-pages queries immediately after upload; artifact metadata
-          # can lag by a few seconds. Poll until the artifact is visible.
+          # deploy-pages lists artifacts through the Actions Results Service,
+          # which can lag behind the public REST artifact list. Poll the same
+          # service when available; otherwise fall back to REST plus a settle.
+          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ] && [ -n "${ACTIONS_RESULTS_URL:-}" ]; then
+            if python3 - "${PAGES_ARTIFACT}" <<'PY'
+          import base64
+          import json
+          import os
+          import sys
+          import time
+          import urllib.request
+
+          artifact_name = sys.argv[1]
+          token = os.environ["ACTIONS_RUNTIME_TOKEN"]
+          results_url = os.environ["ACTIONS_RESULTS_URL"].rstrip("/")
+          try:
+              payload = token.split(".")[1]
+              payload += "=" * (-len(payload) % 4)
+              scp = json.loads(base64.urlsafe_b64decode(payload)).get("scp", "")
+              backend = next(
+                  (
+                      (parts[1], parts[2])
+                      for scope in scp.split()
+                      if len(parts := scope.split(":")) == 3 and parts[0] == "Actions.Results"
+                  ),
+                  None,
+              )
+              if backend is None:
+                  raise ValueError("Actions.Results scope missing")
+          except Exception as exc:
+              print(f"runtime artifact client unavailable: {exc}", file=sys.stderr)
+              sys.exit(2)
+
+          url = f"{results_url}/twirp/github.actions.results.api.v1.ArtifactService/ListArtifacts"
+          body = json.dumps(
+              {"workflowRunBackendId": backend[0], "workflowJobRunBackendId": backend[1]}
+          ).encode()
+          for attempt in range(30):
+              request = urllib.request.Request(
+                  url,
+                  data=body,
+                  method="POST",
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Content-Type": "application/json",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      artifacts = json.load(response).get("artifacts", [])
+              except Exception as exc:
+                  if attempt == 0:
+                      print(f"runtime artifact list unavailable: {exc}", file=sys.stderr)
+                      sys.exit(2)
+                  print(f"artifact list attempt {attempt + 1} failed: {exc}", file=sys.stderr)
+                  artifacts = []
+              if any(isinstance(item, dict) and item.get("name") == artifact_name for item in artifacts):
+                  print(f"Pages artifact {artifact_name} is visible in the actions results service")
+                  sys.exit(0)
+              time.sleep(2)
+          print(
+              f"Pages artifact {artifact_name} did not appear in the actions results service within 60s",
+              file=sys.stderr,
+          )
+          sys.exit(1)
+          PY
+            then
+              exit 0
+            else
+              status=$?
+              if [ "${status}" -eq 1 ]; then
+                exit 1
+              fi
+              echo "Actions runtime artifact service unavailable; falling back to REST polling"
+            fi
+          fi
           for _ in $(seq 1 30); do
             if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
               --paginate --jq '.artifacts[].name' | grep -qx "${PAGES_ARTIFACT}"; then
-              echo "Pages artifact ${PAGES_ARTIFACT} is visible"
+              echo "Pages artifact ${PAGES_ARTIFACT} is visible via REST; letting the results service settle"
+              sleep 10
               exit 0
             fi
             sleep 2
