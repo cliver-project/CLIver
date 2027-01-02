@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.7] - 2027-01-02
+
 ### Added
 
 - **`cliver-core`: OpenAI Responses API support (stateless phase 1)** — new `responses`

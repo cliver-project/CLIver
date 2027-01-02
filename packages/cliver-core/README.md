@@ -8,11 +8,11 @@ No CLI, no database, no config files — you pass Python objects in and get mess
 ## Install
 
 ```bash
-pip install cliver-core==0.3.6          # core library + MCP client (stdio / streamable HTTP)
-pip install "cliver-core[local]==0.3.6" # + in-process local embed / rerank / System One models
+pip install cliver-core==0.3.7          # core library + MCP client (stdio / streamable HTTP)
+pip install "cliver-core[local]==0.3.7" # + in-process local embed / rerank / System One models
 ```
 
-`0.3.6` is the latest release of the 0.3 API series: the public API stays backward
+`0.3.7` is the latest release of the 0.3 API series: the public API stays backward
 compatible, and `0.3.x` patch releases contain bug fixes and backward-compatible additions.
 Python 3.10–3.13. See
 [Stability & Versioning](https://cliver-project.github.io/CLIver/getting-started/stability/).
@@ -184,9 +184,9 @@ Run embedding, rerank, and System One decision models in-process — no endpoint
 pull torch, so they are opt-in:
 
 ```bash
-pip install "cliver-core[local-st]==0.3.6"     # sentence-transformers embeddings
-pip install "cliver-core[local-flag]==0.3.6"   # FlagEmbedding embeddings + rerank
-pip install "cliver-core[local]==0.3.6"        # all three local backends
+pip install "cliver-core[local-st]==0.3.7"     # sentence-transformers embeddings
+pip install "cliver-core[local-flag]==0.3.7"   # FlagEmbedding embeddings + rerank
+pip install "cliver-core[local]==0.3.7"        # all three local backends
 ```
 
 ```python
