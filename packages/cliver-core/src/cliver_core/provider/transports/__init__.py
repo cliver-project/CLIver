@@ -5,10 +5,11 @@ Preference order:
 1. A brand SDK adapter registered by a third party under the
    ``cliver.provider_sdks`` entry-point group (entry point name = brand)
    that supports the requested protocol.
-2. The builtin adapter for the protocol — the official OpenAI / Anthropic
-   SDK (a hard cliver-core dependency), pointed at the brand's
-   ``base_url``.  Every OpenAI- or Anthropic-compatible endpoint works
-   through it with zero new code.
+2. The builtin adapter for the protocol — the official OpenAI SDK
+   (OpenAI Chat Completions and Responses) or Anthropic SDK (a hard
+   cliver-core dependency), pointed at the brand's ``base_url``.  Every
+   OpenAI-, Anthropic-, or Responses-compatible endpoint works through it
+   with zero new code.
 
 Unknown protocols raise ``ValueError``; so do an empty base URL (a protocol
 provider always needs an explicit endpoint) and an empty API key — the
@@ -25,6 +26,7 @@ from importlib.metadata import entry_points
 from cliver_core.provider.providers import API_KEY_ENV
 from cliver_core.provider.transport import BrandSDK
 from cliver_core.provider.transports.anthropic_sdk import AnthropicSDK
+from cliver_core.provider.transports.openai_responses_sdk import OpenAIResponsesSDK
 from cliver_core.provider.transports.openai_sdk import OpenAISDK
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ PROVIDER_SDKS_GROUP = "cliver.provider_sdks"
 _BUILTIN_ADAPTERS: dict[str, type] = {
     "openai": OpenAISDK,
     "anthropic": AnthropicSDK,
+    "responses": OpenAIResponsesSDK,
 }
 
 
@@ -118,7 +121,7 @@ def resolve_brand_sdk(
 
     builtin_cls = _BUILTIN_ADAPTERS.get(protocol)
     if builtin_cls is None:
-        raise ValueError(f"Unknown protocol '{protocol}'. Supported: ['openai', 'anthropic']")
+        raise ValueError(f"Unknown protocol '{protocol}'. Supported: ['openai', 'anthropic', 'responses']")
     if not base_url:
         # create_provider always resolves a URL, so this fires for a protocol
         # provider constructed by hand — fail loudly instead of letting the

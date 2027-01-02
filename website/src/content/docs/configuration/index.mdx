@@ -32,12 +32,13 @@ bindings = ModelBindings(
 | `ModelBinding.system_one(...)` | System One decision model (see [System One](../core-concepts/system-one/)) |
 
 All factories share the same endpoint fields: `model`, `api_key`, `base_url`, `protocol`
-(`"openai"` by default, or `"anthropic"`), `provider_name`, and `provider` (supply an existing
-provider instance). Media factories also accept `path=` to override the endpoint path.
+(`"openai"` by default, or `"anthropic"` / `"responses"` for chat), `provider_name`, and
+`provider` (supply an existing provider instance). Media factories also accept `path=` to
+override the endpoint path.
 
 With an exact `provider_name` registry hit, the default `base_url` comes from the registry. With
 no recognized brand, `base_url` is required — there is no implicit endpoint. Anthropic-protocol
-endpoints must set `protocol="anthropic"`.
+endpoints must set `protocol="anthropic"`; Responses endpoints use `protocol="responses"`.
 
 A `base_url=` you pass is always the final URL and wins over any brand default, on every
 factory. Brand presets may compose one from vendor identifiers (for example Bailian's

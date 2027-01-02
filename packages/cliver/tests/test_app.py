@@ -52,6 +52,22 @@ def test_llm_binding_from_env_accepts_custom_endpoint():
     assert binding.provider_name is None
 
 
+def test_llm_binding_from_env_accepts_the_responses_protocol():
+    binding = llm_binding_from_env(
+        {
+            "CLIVER_MODEL": "resp-model",
+            "CLIVER_PROVIDER": "openai",
+            "CLIVER_PROTOCOL": "responses",
+            "OPENAI_API_KEY": "test-openai-key",
+        }
+    )
+
+    assert binding.protocol == "responses"
+    assert binding.provider_name == "openai"
+    assert binding.api_key == "test-openai-key"
+    assert binding.base_url == ""
+
+
 def test_llm_binding_from_env_falls_back_to_the_brand_key():
     binding = llm_binding_from_env(
         {

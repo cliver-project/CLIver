@@ -162,6 +162,7 @@ _BINDING_FIELDS = {
     "api_key_env",
     "path",
     "wire_shape",
+    "hosted_tools",
     "client",
     "client_timeout",
     "client_max_retries",
@@ -960,6 +961,13 @@ def _build_binding(purpose: str, entry: Any, env: Mapping[str, str], where: str)
     for key in ("path", "wire_shape"):
         if key in data:
             kwargs[key] = _optional_text_or_none(data, key, where)
+    if "hosted_tools" in data:
+        if purpose != "llm":
+            raise ValueError(f"{where}: hosted_tools applies to llm bindings only")
+        raw_tools = data["hosted_tools"]
+        if not isinstance(raw_tools, list) or not all(isinstance(item, Mapping) for item in raw_tools):
+            raise ValueError(f"{where}: hosted_tools must be a list of objects")
+        kwargs["hosted_tools"] = [dict(item) for item in raw_tools]
     if "client" in data:
         kwargs["client"] = _client_options(data["client"], where)
     for key in ("client_timeout", "client_max_retries"):

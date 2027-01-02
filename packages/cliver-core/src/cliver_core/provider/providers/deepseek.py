@@ -1,4 +1,4 @@
-"""DeepSeek provider classes (OpenAI and Anthropic endpoints).
+"""DeepSeek provider classes (OpenAI, Anthropic, and Responses endpoints).
 
 DeepSeek ships no SDK: both leaves are plain protocol providers carrying just
 the brand identity and the endpoint default URL — no behavioral overrides.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from cliver_core.provider.providers.anthropic import AnthropicProvider
 from cliver_core.provider.providers.openai import OpenAIProvider
+from cliver_core.provider.providers.responses import OpenAIResponsesProvider
 
 
 class DeepSeekOpenAIProvider(OpenAIProvider):
@@ -32,3 +33,10 @@ class DeepSeekAnthropicProvider(AnthropicProvider):
     # This endpoint accepts both Bearer and x-api-key (verified live); Bearer
     # matches the other third-party Anthropic-compatible endpoints.
     _anthropic_use_bearer_auth = True
+
+
+class DeepSeekResponsesProvider(OpenAIResponsesProvider):
+    """DeepSeek Responses-compatible endpoint (stateless, verified live)."""
+
+    brand = "deepseek"
+    default_base_url = "https://api.deepseek.com"

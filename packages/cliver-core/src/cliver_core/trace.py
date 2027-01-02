@@ -65,6 +65,7 @@ class AgentIterationTrace(BaseModel):
     usage: UsageInfo | None = None
     advertised_tools: list[str] = Field(default_factory=list)
     advertised_skills: list[str] = Field(default_factory=list)
+    hosted_tool_calls: list[str] = Field(default_factory=list)
     active_skill: str | None = None
     compacted: bool = False
     tool_call_ids: list[str] = Field(default_factory=list)

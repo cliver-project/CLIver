@@ -76,6 +76,54 @@ def test_deepseek_registry_matrix() -> None:
     assert DeepSeekAnthropicProvider.default_base_url == "https://api.deepseek.com/anthropic"
 
 
+def test_responses_registry_matrix_and_default_urls() -> None:
+    from cliver_core.provider.providers.deepseek import DeepSeekResponsesProvider
+    from cliver_core.provider.providers.glm import GLMResponsesProvider
+    from cliver_core.provider.providers.minimax import MiniMaxResponsesProvider
+    from cliver_core.provider.providers.qwen import QwenResponsesProvider
+    from cliver_core.provider.providers.responses import OpenAIResponsesProvider
+
+    assert resolve_provider_class(provider_name="openai", protocol="responses") is OpenAIResponsesProvider
+    assert resolve_provider_class(protocol="responses") is OpenAIResponsesProvider
+    assert resolve_provider_class(provider_name="deepseek", protocol="responses") is DeepSeekResponsesProvider
+    assert resolve_provider_class(provider_name="glm", protocol="responses") is GLMResponsesProvider
+    assert resolve_provider_class(provider_name="minimax", protocol="responses") is MiniMaxResponsesProvider
+    assert resolve_provider_class(provider_name="qwen", protocol="responses") is QwenResponsesProvider
+    assert resolve_provider_class(provider_name="wat", protocol="responses") is OpenAIResponsesProvider
+    assert OpenAIResponsesProvider.protocol == "responses"
+    assert OpenAIResponsesProvider.default_base_url == "https://api.openai.com/v1"
+    assert DeepSeekResponsesProvider.default_base_url == "https://api.deepseek.com"
+    assert GLMResponsesProvider.default_base_url == "https://open.bigmodel.cn/api/v1"
+    assert MiniMaxResponsesProvider.default_base_url == "https://api.minimaxi.com/v1"
+    assert QwenResponsesProvider.default_base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+
+
+@pytest.mark.asyncio
+async def test_create_provider_resolves_responses_default_url_and_transport() -> None:
+    from cliver_core.provider.providers.deepseek import DeepSeekResponsesProvider
+    from cliver_core.provider.providers.responses import OpenAIResponsesProvider
+
+    provider = create_provider(api_key="k", protocol="responses", provider_name="openai")
+    assert isinstance(provider, OpenAIResponsesProvider)
+    assert provider.base_url == "https://api.openai.com/v1"
+    assert provider.transport.label == "openai-responses-sdk"
+    await provider.close()
+
+    with pytest.raises(ValueError, match="base_url"):
+        create_provider(api_key="k", protocol="responses")
+
+    custom = create_provider(api_key="k", protocol="responses", provider_name="deepseek")
+    assert isinstance(custom, DeepSeekResponsesProvider)
+    assert custom.base_url == "https://api.deepseek.com"
+    await custom.close()
+
+    override = create_provider(
+        api_key="k", protocol="responses", provider_name="deepseek", base_url="https://example.test"
+    )
+    assert override.base_url == "https://example.test"
+    await override.close()
+
+
 def test_glm_registry_matrix_and_default_urls() -> None:
     from cliver_core.provider.providers.glm import GLMAnthropicProvider, GLMProvider
 

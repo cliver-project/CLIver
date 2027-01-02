@@ -274,7 +274,7 @@ one falls back to one-shot mode.
 | Model | `--model`, `-m` | `CLIVER_MODEL` |
 | Known provider brand | `--provider` | `CLIVER_PROVIDER` |
 | Any compatible endpoint | `--base-url` | `CLIVER_BASE_URL` |
-| Wire protocol | `--protocol` (`openai` / `anthropic`) | `CLIVER_PROTOCOL` |
+| Wire protocol | `--protocol` (`openai` / `anthropic` / `responses`) | `CLIVER_PROTOCOL` |
 | API key | — | `CLIVER_API_KEY`, else the brand's variable |
 
 The brand's conventional key (`DEEPSEEK_API_KEY`, `MINIMAX_API_KEY`, `GLM_API_KEY`, …) is
@@ -287,9 +287,9 @@ variable expansion or multi-line values.
 The CLI validates the chat binding at startup and builds the provider before the first model
 call. A missing model, endpoint, or key is one error line naming both the flag and the
 environment variable (for example `--provider` / `CLIVER_PROVIDER`), never a traceback.
-`cliver --help` lists the environment variables. Any OpenAI- or Anthropic-compatible endpoint
-needs a non-empty key; for a local server that needs no auth, set `CLIVER_API_KEY` to any
-placeholder value.
+`cliver --help` lists the environment variables. Any OpenAI-, Anthropic-, or
+Responses-compatible endpoint needs a non-empty key; for a local server that needs no auth,
+set `CLIVER_API_KEY` to any placeholder value.
 
 Use `--provider` for a brand with a default endpoint, or `--base-url` for anything else
 (Ollama, vLLM, a gateway). `--max-iterations` bounds the agent loop; by default there is no
@@ -297,8 +297,9 @@ iteration cap, so the run continues until the model gives a final answer.
 
 `CLIVER_BASE_URL` does not imply a protocol: `CLIVER_PROTOCOL` defaults to `openai`. When you
 point at an Anthropic-compatible path — for example DeepSeek's `https://api.deepseek.com/anthropic`
-— also set `CLIVER_PROTOCOL=anthropic`. A mismatch surfaces as an HTTP 404, and the CLI prints
-the endpoint and protocol it used to make the cause obvious.
+— also set `CLIVER_PROTOCOL=anthropic`; for a Responses endpoint set `CLIVER_PROTOCOL=responses`.
+A mismatch surfaces as an HTTP 404, and the CLI prints the endpoint and protocol it used to make
+the cause obvious.
 
 ## System One and Tool Selection
 

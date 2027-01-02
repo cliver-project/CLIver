@@ -353,6 +353,13 @@ def test_help_documents_the_runtime_environment_variables(capsys):
     ):
         assert name in out
     assert "optional with BASE_URL" in out
+    assert "responses" in out
+
+
+def test_protocol_choices_include_responses():
+    parser = cli.build_parser()
+
+    assert parser.parse_args(["--protocol", "responses", "hello"]).protocol == "responses"
 
 
 def test_main_preflights_a_broken_system_one_binding(monkeypatch, capsys):

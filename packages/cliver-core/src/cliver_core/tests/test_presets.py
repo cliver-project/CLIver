@@ -14,10 +14,14 @@ from cliver_core import presets
 from cliver_core.bindings import ModelBindings
 from cliver_core.provider.providers import API_KEY_ENV
 from cliver_core.provider.providers.dashscope import DashScopeProvider
-from cliver_core.provider.providers.deepseek import DeepSeekAnthropicProvider, DeepSeekOpenAIProvider
-from cliver_core.provider.providers.glm import GLMAnthropicProvider, GLMProvider
-from cliver_core.provider.providers.minimax import MiniMaxAnthropicProvider
-from cliver_core.provider.providers.qwen import QwenProvider
+from cliver_core.provider.providers.deepseek import (
+    DeepSeekAnthropicProvider,
+    DeepSeekOpenAIProvider,
+    DeepSeekResponsesProvider,
+)
+from cliver_core.provider.providers.glm import GLMAnthropicProvider, GLMProvider, GLMResponsesProvider
+from cliver_core.provider.providers.minimax import MiniMaxAnthropicProvider, MiniMaxResponsesProvider
+from cliver_core.provider.providers.qwen import QwenProvider, QwenResponsesProvider
 from cliver_core.provider.providers.qwen_image import QwenImageProvider
 from cliver_core.provider.providers.seedance import SeedanceProvider
 
@@ -42,6 +46,15 @@ CASES = [
         "https://api.deepseek.com/anthropic",
     ),
     (
+        presets.deepseek_responses,
+        "llm",
+        "responses",
+        "deepseek",
+        "deepseek-v4-flash",
+        DeepSeekResponsesProvider,
+        "https://api.deepseek.com",
+    ),
+    (
         presets.minimax_anthropic,
         "llm",
         "anthropic",
@@ -49,6 +62,15 @@ CASES = [
         "MiniMax-M3",
         MiniMaxAnthropicProvider,
         "https://api.minimaxi.com/anthropic",
+    ),
+    (
+        presets.minimax_responses,
+        "llm",
+        "responses",
+        "minimax",
+        "MiniMax-M4",
+        MiniMaxResponsesProvider,
+        "https://api.minimaxi.com/v1",
     ),
     (
         presets.glm,
@@ -67,6 +89,15 @@ CASES = [
         "glm-5.3",
         GLMAnthropicProvider,
         "https://open.bigmodel.cn/api/anthropic",
+    ),
+    (
+        presets.glm_responses,
+        "llm",
+        "responses",
+        "glm",
+        "glm-5.4",
+        GLMResponsesProvider,
+        "https://open.bigmodel.cn/api/v1",
     ),
     (
         presets.minimax_image,
@@ -111,6 +142,15 @@ CASES = [
         "qwen",
         "qwen-plus",
         QwenProvider,
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    ),
+    (
+        presets.qwen_responses,
+        "llm",
+        "responses",
+        "qwen",
+        "qwen3.8-flash",
+        QwenResponsesProvider,
         "https://dashscope.aliyuncs.com/compatible-mode/v1",
     ),
     (
@@ -368,6 +408,14 @@ async def test_bailian_workspace_binding_builds_the_provider_on_the_maas_host() 
 
 
 @pytest.mark.asyncio
+async def test_qwen_responses_workspace_binding_builds_the_provider_on_the_maas_host() -> None:
+    binding = presets.qwen_responses(api_key="k", workspace_id="ws-abc", region="ap-southeast-1")
+    provider = binding.get_provider()
+    assert provider.base_url == "https://ws-abc.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"
+    await binding.aclose()
+
+
+@pytest.mark.asyncio
 async def test_qwen_image_workspace_binding_resolves_the_media_endpoint() -> None:
     binding = presets.qwen_image(api_key="k", workspace_id="ws-abc")
     provider = binding.get_provider()
@@ -386,14 +434,18 @@ def test_all_presets_are_exported() -> None:
         "dashscope_video",
         "deepseek",
         "deepseek_anthropic",
+        "deepseek_responses",
         "glm",
         "glm_anthropic",
+        "glm_responses",
         "minimax_anthropic",
         "minimax_asr",
         "minimax_image",
+        "minimax_responses",
         "minimax_tts",
         "qwen",
         "qwen_image",
+        "qwen_responses",
         "seedance",
         "typesafe_system_one",
     }

@@ -127,6 +127,77 @@ def test_to_native_builds_assistant_tool_calls() -> None:
     assert anthropic_native["content"] == [{"type": "tool_use", "id": "call_1", "name": "echo", "input": {"v": 1}}]
 
 
+def test_responses_from_native_reads_output_items_and_round_trips() -> None:
+    wrapper = {
+        "role": "assistant",
+        "response_id": "resp_1",
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "why"}]},
+            {
+                "type": "message",
+                "id": "msg_1",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Let me check.", "annotations": []}],
+            },
+            {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "echo",
+                "arguments": '{"v": 1}',
+                "status": "completed",
+            },
+        ],
+    }
+    msg = CLIverMessage.from_native(wrapper, "responses")
+
+    assert msg.role == "assistant"
+    assert msg.content == "Let me check."
+    assert msg.tool_calls == [ToolCall(id="call_1", name="echo", args={"v": 1})]
+    assert msg.native_protocol == "responses"
+    assert msg.native == wrapper and msg.native is not wrapper
+    assert msg.to_native("responses") == wrapper
+
+
+def test_to_native_responses_builds_input_items() -> None:
+    user = CLIverMessage(
+        role="user",
+        content=[
+            {"type": "text", "text": "look"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+        ],
+    )
+    assert user.to_native("responses") == {
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "look"},
+            {"type": "input_image", "image_url": "data:image/png;base64,abc"},
+        ],
+    }
+
+    tool = CLIverMessage(role="tool", content="done", tool_call_id="call_1")
+    assert tool.to_native("responses") == {
+        "type": "function_call_output",
+        "call_id": "call_1",
+        "output": "done",
+    }
+
+    assistant = CLIverMessage(
+        role="assistant",
+        content="calling",
+        tool_calls=[ToolCall(id="call_1", name="echo", args={"v": 1})],
+    )
+    assert assistant.to_native("responses") == {
+        "role": "assistant",
+        "items": [
+            {"role": "assistant", "content": "calling"},
+            {"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"v": 1}'},
+        ],
+    }
+
+
 def test_unknown_protocol_raises_on_both_constructors() -> None:
     with pytest.raises(ValueError, match="Unknown protocol 'mqtt'"):
         CLIverMessage.from_native({"role": "user", "content": "hi"}, "mqtt")

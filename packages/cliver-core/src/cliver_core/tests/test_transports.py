@@ -103,6 +103,12 @@ def test_resolve_unknown_protocol_raises() -> None:
         resolve_brand_sdk("mqtt", api_key="k", base_url="https://example.test")
 
 
+def test_resolve_responses_protocol_uses_responses_sdk() -> None:
+    transport = resolve_brand_sdk("responses", api_key="k", base_url="https://example.test/v1")
+    assert transport.label == "openai-responses-sdk"
+    asyncio.run(transport.close())
+
+
 def test_resolve_empty_base_url_raises() -> None:
     # create_provider always resolves a URL, so this fires for a protocol
     # provider constructed by hand — fail loudly instead of letting the SDK
@@ -1289,3 +1295,118 @@ async def test_openai_image_rejects_audio_reference() -> None:
     with pytest.raises(MediaReferenceError, match="audio"):
         await provider.image("make it watercolor", "img-model", media=[audio])
     assert transport.post_calls == []
+
+
+@pytest.mark.asyncio
+async def test_openai_responses_sdk_pipe_returns_events_and_final_response() -> None:
+    import httpx
+    import openai
+
+    from cliver_core.provider.transports.openai_responses_sdk import OpenAIResponsesSDK
+
+    final_payload = {
+        "id": "resp_1",
+        "object": "response",
+        "created_at": 1,
+        "status": "completed",
+        "model": "m",
+        "output": [
+            {
+                "id": "msg_1",
+                "type": "message",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Hello", "annotations": []}],
+            }
+        ],
+        "usage": {
+            "input_tokens": 3,
+            "output_tokens": 2,
+            "total_tokens": 5,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens_details": {"reasoning_tokens": 0},
+        },
+        "parallel_tool_calls": True,
+        "tool_choice": "auto",
+        "tools": [],
+    }
+    posts: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        posts.append(body)
+        if not body.get("stream"):
+            return httpx.Response(200, json=final_payload)
+        in_progress = {**final_payload, "status": "in_progress", "output": []}
+        message_added = {"id": "msg_1", "type": "message", "status": "in_progress", "role": "assistant", "content": []}
+        message_done = final_payload["output"][0]
+        return httpx.Response(
+            200,
+            content=_sse(
+                {"type": "response.created", "sequence_number": 0, "response": in_progress},
+                {"type": "response.in_progress", "sequence_number": 1, "response": in_progress},
+                {"type": "response.output_item.added", "sequence_number": 2, "output_index": 0, "item": message_added},
+                {
+                    "type": "response.content_part.added",
+                    "sequence_number": 3,
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "part": {"type": "output_text", "text": "", "annotations": []},
+                },
+                {
+                    "type": "response.output_text.delta",
+                    "sequence_number": 4,
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": "Hel",
+                },
+                {
+                    "type": "response.output_text.delta",
+                    "sequence_number": 5,
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": "lo",
+                },
+                {
+                    "type": "response.output_text.done",
+                    "sequence_number": 6,
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "text": "Hello",
+                },
+                {
+                    "type": "response.content_part.done",
+                    "sequence_number": 7,
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "part": {"type": "output_text", "text": "Hello", "annotations": []},
+                },
+                {"type": "response.output_item.done", "sequence_number": 8, "output_index": 0, "item": message_done},
+                {"type": "response.completed", "sequence_number": 9, "response": final_payload},
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    client = openai.AsyncOpenAI(
+        api_key="k",
+        base_url="https://example.test/v1",
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    transport = OpenAIResponsesSDK(client)
+
+    result = await transport.chat({"model": "m", "input": [{"role": "user", "content": "hi"}], "store": False})
+    assert result["output"][0]["content"][0]["text"] == "Hello"
+    assert posts[-1] == {"model": "m", "input": [{"role": "user", "content": "hi"}], "store": False}
+
+    events = [event async for event in transport.stream({"model": "m", "input": [], "store": False})]
+    deltas = [event.get("delta") for event in events if event.get("type") == "response.output_text.delta"]
+    assert deltas == ["Hel", "lo"]
+    assert events[-1]["__cliver_final_response__"]["output"][0]["content"][0]["text"] == "Hello"
+    assert posts[-1]["stream"] is True
+    assert posts[-1]["store"] is False
+    await transport.close()

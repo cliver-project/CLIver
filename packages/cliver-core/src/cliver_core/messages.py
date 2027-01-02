@@ -1,11 +1,11 @@
 """Canonical message models for CLIver.
 
-The message owns its per-message wire shape for the two supported
-protocols (OpenAI / Anthropic): ``to_native`` / ``from_native`` convert
-between the agnostic fields and the native message dict, with the native
-structure kept readable on ``CLIverMessage.native``.  Conversation-level
-shape (system split, tool_result merge, tool-name sanitize) stays in the
-providers.
+The message owns its per-message wire shape for the supported protocols
+(OpenAI Chat Completions, Anthropic Messages, and OpenAI Responses):
+``to_native`` / ``from_native`` convert between the agnostic fields and the
+native message dict, with the native structure kept readable on
+``CLIverMessage.native``.  Conversation-level shape (system split,
+tool_result merge, tool-name sanitize) stays in the providers.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-_SUPPORTED_PROTOCOLS = ("openai", "anthropic")
+_SUPPORTED_PROTOCOLS = ("openai", "anthropic", "responses")
 
 
 class ToolCall(BaseModel):
@@ -56,6 +56,87 @@ def _tool_call_from_openai(raw: dict[str, Any]) -> ToolCall:
         logger.warning("Failed to parse tool call arguments: %s", function.get("arguments"))
         args = {}
     return ToolCall(id=raw.get("id") or "", name=function.get("name") or "", args=args)
+
+
+def _tool_call_from_responses(raw: dict[str, Any]) -> ToolCall:
+    """Parse one Responses ``function_call`` item (flat shape, JSON-string args)."""
+    arguments = raw.get("arguments")
+    if isinstance(arguments, dict):
+        args = dict(arguments)
+    else:
+        try:
+            parsed = json.loads(arguments or "{}")
+        except json.JSONDecodeError:
+            logger.warning("Failed to parse Responses tool call arguments: %s", arguments)
+            parsed = {}
+        args = parsed if isinstance(parsed, dict) else {}
+    return ToolCall(id=raw.get("call_id") or raw.get("id") or "", name=raw.get("name") or "", args=args)
+
+
+def _responses_text(content: Any) -> list[str]:
+    """Extract plain text from a Responses message content string or block list."""
+    if isinstance(content, str):
+        return [content] if content else []
+    if not isinstance(content, list):
+        return []
+    parts: list[str] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type in ("output_text", "input_text", "text"):
+            text = block.get("text")
+            if text:
+                parts.append(str(text))
+        elif block_type == "refusal":
+            refusal = block.get("refusal")
+            if refusal:
+                parts.append(str(refusal))
+    return parts
+
+
+def _responses_input_content(content: Any) -> Any:
+    """Map canonical OpenAI-style content blocks to Responses input content."""
+    if isinstance(content, str) or content is None:
+        return content
+    if not isinstance(content, list):
+        return content
+    parts: list[Any] = []
+    for block in content:
+        if not isinstance(block, dict):
+            parts.append(copy.deepcopy(block))
+            continue
+        block_type = block.get("type")
+        if block_type in ("input_text", "input_image", "input_file", "input_audio"):
+            parts.append(copy.deepcopy(block))
+        elif block_type in ("text", "output_text"):
+            parts.append({"type": "input_text", "text": block.get("text") or ""})
+        elif block_type == "image_url":
+            image = block.get("image_url")
+            url = image.get("url") if isinstance(image, dict) else image
+            parts.append({"type": "input_image", "image_url": url})
+        else:
+            parts.append(copy.deepcopy(block))
+    return parts
+
+
+def _responses_tool_output(content: Any) -> str:
+    """Flatten a canonical tool result into a Responses function_call_output string."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+            else:
+                parts.append(json.dumps(block, ensure_ascii=False))
+        return "\n".join(parts)
+    return str(content)
 
 
 class CLIverMessage(BaseModel):
@@ -97,7 +178,12 @@ class CLIverMessage(BaseModel):
     # mirrored onto the agnostic fields.
 
     native_protocol: str | None = None
-    # Which protocol ``native`` speaks ("openai" / "anthropic").
+    # Which protocol ``native`` speaks ("openai" / "anthropic" / "responses").
+
+    hosted_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    # Provider-executed tool output items returned by a protocol that has them
+    # (currently Responses: e.g. web_search_call / code_interpreter_call).
+    # These are outside CLIver's ToolRegistry and permission/execution policy.
 
     trace: list[dict[str, Any]] | None = None
     # Loop diagnostics (AgentCore's Re-Act trace — one entry per iteration),
@@ -117,6 +203,8 @@ class CLIverMessage(BaseModel):
             return cls._from_native_openai(native)
         if protocol == "anthropic":
             return cls._from_native_anthropic(native)
+        if protocol == "responses":
+            return cls._from_native_responses(native)
         raise ValueError(f"Unknown protocol '{protocol}'. Supported: {list(_SUPPORTED_PROTOCOLS)}")
 
     @classmethod
@@ -191,6 +279,41 @@ class CLIverMessage(BaseModel):
             native_protocol="anthropic",
         )
 
+    @classmethod
+    def _from_native_responses(cls, native: dict[str, Any]) -> "CLIverMessage":
+        """Derive fields from a Responses assistant turn wrapper (or message item)."""
+        items = native.get("output")
+        if not isinstance(items, list):
+            items = native.get("items") if isinstance(native.get("items"), list) else []
+        text_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+        hosted_tool_calls: list[dict[str, Any]] = []
+        if items:
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                item_type = item.get("type")
+                if item_type == "function_call":
+                    tool_calls.append(_tool_call_from_responses(item))
+                elif item_type in (None, "message") or item.get("role") == "assistant":
+                    text_parts.extend(_responses_text(item.get("content")))
+                elif item_type not in ("reasoning",):
+                    hosted_tool_calls.append(copy.deepcopy(item))
+        else:
+            text_parts.extend(_responses_text(native.get("content")))
+            raw_calls = native.get("tool_calls")
+            if raw_calls:
+                tool_calls.extend(_tool_call_from_responses(raw) for raw in raw_calls)
+
+        return cls(
+            role=native.get("role") or "assistant",
+            content="\n".join(part for part in text_parts if part) if text_parts else None,
+            tool_calls=tool_calls if tool_calls else None,
+            native=native,
+            native_protocol="responses",
+            hosted_tool_calls=hosted_tool_calls,
+        )
+
     # ── Native conversion (request side) ──────────────────────
 
     def to_native(self, protocol: str) -> dict[str, Any]:
@@ -207,6 +330,8 @@ class CLIverMessage(BaseModel):
             return copy.deepcopy(self.native)
         if protocol == "openai":
             return self._build_native_openai()
+        if protocol == "responses":
+            return self._build_native_responses()
         return self._build_native_anthropic()
 
     def _build_native_openai(self) -> dict[str, Any]:
@@ -223,6 +348,35 @@ class CLIverMessage(BaseModel):
         if self.tool_call_id:
             native["tool_call_id"] = self.tool_call_id
         return native
+
+    def _build_native_responses(self) -> dict[str, Any]:
+        """Build Responses input items from agnostic fields.
+
+        A message that needs more than one item (assistant content plus
+        function calls) returns ``{"role": "assistant", "items": [...]}`` —
+        the provider expands ``items`` into the request's ``input`` array.
+        """
+        if self.role == "tool":
+            return {
+                "type": "function_call_output",
+                "call_id": self.tool_call_id or "",
+                "output": _responses_tool_output(self.content),
+            }
+        if self.role == "assistant" and self.tool_calls:
+            items: list[dict[str, Any]] = []
+            if self.content not in (None, "", []):
+                items.append({"role": "assistant", "content": _responses_input_content(self.content)})
+            for tc in self.tool_calls:
+                items.append(
+                    {
+                        "type": "function_call",
+                        "call_id": tc.id,
+                        "name": tc.name,
+                        "arguments": json.dumps(tc.args, ensure_ascii=False),
+                    }
+                )
+            return {"role": "assistant", "items": items}
+        return {"role": self.role, "content": _responses_input_content(self.content)}
 
     def _build_native_anthropic(self) -> dict[str, Any]:
         if self.role == "tool":

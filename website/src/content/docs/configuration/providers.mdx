@@ -2,12 +2,13 @@
 title: Providers & Presets
 ---
 
-`cliver-core` speaks two wire protocols:
+`cliver-core` speaks three wire protocols:
 
 | Protocol | Used by |
 |----------|---------|
 | `openai` | OpenAI-compatible chat, images, embeddings, and rerank endpoints |
 | `anthropic` | Anthropic Messages endpoints |
+| `responses` | Stateless OpenAI Responses-compatible chat endpoints (function tools only) |
 
 A provider class is selected by an exact `provider_name` registry hit plus the protocol. Vendors
 that speak a compatible protocol need no brand entry at all — pass `base_url` and the protocol
@@ -21,10 +22,14 @@ explicitly.
 |--------|---------|----------|
 | `deepseek()` | Chat | OpenAI |
 | `deepseek_anthropic()` | Chat | Anthropic |
+| `deepseek_responses()` | Chat | Responses |
 | `minimax_anthropic()` | Chat | Anthropic |
+| `minimax_responses()` | Chat | Responses |
 | `glm()` | Chat | OpenAI |
 | `glm_anthropic()` | Chat | Anthropic |
+| `glm_responses()` | Chat | Responses |
 | `qwen()` | Chat | OpenAI |
+| `qwen_responses()` | Chat | Responses |
 | `qwen_image()` | Image | OpenAI |
 | `dashscope_image()` | Image | OpenAI |
 | `dashscope_background()` | Image (reference) | OpenAI |
@@ -107,3 +112,77 @@ llm = ModelBinding.llm(
 
 Because no `provider_name` matches, the OpenAI-protocol class is used with the exact
 `base_url` you give.
+
+## Responses Protocol
+
+`protocol="responses"` selects the stateless Responses API provider. Use a preset for a
+live-verified brand or pass an explicit `base_url` for any compatible endpoint:
+
+```python
+from cliver_core import AgentCore, ModelBinding, ModelBindings, presets
+
+agent = AgentCore(ModelBindings(llm=presets.deepseek_responses()))
+# or a custom endpoint:
+custom = ModelBinding.llm(
+    model="my-responses-model",
+    api_key="...",
+    base_url="https://api.example.com/v1",
+    protocol="responses",
+)
+```
+
+The Responses provider stays stateless by design:
+
+- every request carries the full conversation in `input`, with `store: false`;
+  `previous_response_id`, conversations, and background responses are rejected;
+- CLIver `CLIverTool` definitions map to Responses function tools; provider-hosted tools
+  are **opt-in** raw Responses descriptors configured with `hosted_tools=[...]`;
+- canonical system messages map to top-level `instructions`, text/image user content maps to
+  `input_text` / `input_image`, and Responses output items (reasoning, message, function call)
+  round-trip through `CLIverMessage.native` across tool-loop iterations;
+- streaming translates semantic Responses SSE events into CLIver chunks and the terminal
+  native turn; `chat_structured()` uses `text.format`;
+- endpoints without an exact brand entry need `base_url` (for example `vllm` or a gateway).
+
+### Hosted tools (opt-in)
+
+Provider-hosted tools stay outside CLIver's tool registry, `tool_filter`, permission gate,
+`ExecutionPolicy`, and System One selection. Declare the provider's raw Responses tool
+descriptors explicitly on the binding, preset, or config:
+
+```python
+from cliver_core import AgentCore, ModelBindings, presets
+
+agent = AgentCore(
+    ModelBindings(
+        llm=presets.qwen_responses(
+            hosted_tools=[{"type": "web_search"}],
+        )
+    )
+)
+```
+
+```json
+{
+  "models": {
+    "llm": {
+      "model": "qwen3.8-flash",
+      "provider": "qwen",
+      "protocol": "responses",
+      "hosted_tools": [{"type": "web_search"}]
+    }
+  }
+}
+```
+
+- `hosted_tools` descriptors are sent alongside CLIver function tools in the request `tools`
+  array; each descriptor needs a non-empty `type`; `type="function"` is rejected (use
+  `CLIverTool` for client tools).
+- A raw per-call `tools` option is rejected; hosted tools are binding/provider configuration.
+- Returned hosted-tool items are available on `response.message.hosted_tool_calls` and
+  `response.message.native["output"]`; compact `AgentRunTrace.iterations[].hosted_tool_calls`
+  records their item types, and non-streaming `request_info["hosted_tools"]` echoes the
+  configured descriptors.
+- Support is provider/model-specific and some providers ignore unsupported fields; the
+  live-verified presets above accept `{"type": "web_search"}` (DeepSeek's `deepseek-v4-pro`
+  uses `web_search`; its `deepseek-v4-flash` uses `deepseek_web_search`).

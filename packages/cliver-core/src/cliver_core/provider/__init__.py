@@ -164,6 +164,11 @@ class Provider(ABC):
     #: the user are free to ignore the options entirely.
     supports_client_options: ClassVar[bool] = False
 
+    #: Whether this provider class accepts ``hosted_tools`` (provider-side
+    #: Responses tools configured explicitly on the binding/provider).  Only
+    #: the Responses protocol provider opts in.
+    supports_hosted_tools: ClassVar[bool] = False
+
     #: Whether this provider owns no loop-bound resources.  A binding claims
     #: its event loop only for a loop-bound provider; a provider marked
     #: ``loop_agnostic`` (the in-process local embed/rerank providers, which
@@ -184,7 +189,7 @@ class Provider(ABC):
             return  # declared here: "" = explicit intermediate opt-out, else the lock
         if not cls.protocol:
             raise TypeError(
-                f"{cls.__name__} must define protocol ('openai' or 'anthropic'); "
+                f"{cls.__name__} must define protocol ('openai', 'anthropic', or 'responses'); "
                 f'declare protocol = "" only on intermediate mixin bases'
             )
 

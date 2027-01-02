@@ -96,9 +96,9 @@ became more focused afterward. It is additive: existing events and the raw diagn
   `AgentRunTrace`.
 - Run fields: `schema_version`, `run_id`, `status` (`completed`, `max_iterations`, or
   `stopped`), `duration_ms`, `usage_total`.
-- `iterations`: index, model/provider, latency, usage, advertised tool and skill names, active
-  skill, compaction flag, proposed tool-call ids, outcome, and model attempts (including
-  failover/retry errors).
+- `iterations`: index, model/provider, latency, usage, advertised tool and skill names,
+  hosted tool-call item types, active skill, compaction flag, proposed tool-call ids, outcome,
+  and model attempts (including failover/retry errors).
 - `tool_calls`: `tool_call_id`, name, iteration, args, status (`pending`, `completed`, `error`,
   `denied`), duration, error, and a short result preview.
 - `skills`: pinned vs activated, source, allowed tools, activation iteration/tool-call id, and

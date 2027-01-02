@@ -42,7 +42,7 @@ Usage::
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 from cliver_core.bindings import ModelBinding
 from cliver_core.provider.providers import API_KEY_ENV
@@ -54,14 +54,18 @@ __all__ = [
     "dashscope_video",
     "deepseek",
     "deepseek_anthropic",
+    "deepseek_responses",
     "glm",
     "glm_anthropic",
+    "glm_responses",
     "minimax_anthropic",
     "minimax_asr",
     "minimax_image",
+    "minimax_responses",
     "minimax_tts",
     "qwen",
     "qwen_image",
+    "qwen_responses",
     "seedance",
     "typesafe_system_one",
 ]
@@ -129,6 +133,26 @@ def deepseek_anthropic(
     )
 
 
+def deepseek_responses(
+    *,
+    api_key: str | None = None,
+    model: str = "deepseek-v4-flash",
+    base_url: str = "",
+    hosted_tools: Sequence[Mapping[str, Any]] | None = None,
+    **params: Any,
+) -> ModelBinding:
+    """DeepSeek chat over its stateless Responses-compatible endpoint."""
+    return ModelBinding.llm(
+        model=model,
+        api_key=_api_key(api_key, "deepseek"),
+        base_url=base_url,
+        protocol="responses",
+        provider_name="deepseek",
+        hosted_tools=hosted_tools,
+        **params,
+    )
+
+
 def minimax_anthropic(
     *, api_key: str | None = None, model: str = "MiniMax-M3", base_url: str = "", **params: Any
 ) -> ModelBinding:
@@ -139,6 +163,26 @@ def minimax_anthropic(
         base_url=base_url,
         protocol="anthropic",
         provider_name="minimax",
+        **params,
+    )
+
+
+def minimax_responses(
+    *,
+    api_key: str | None = None,
+    model: str = "MiniMax-M4",
+    base_url: str = "",
+    hosted_tools: Sequence[Mapping[str, Any]] | None = None,
+    **params: Any,
+) -> ModelBinding:
+    """MiniMax chat over its stateless Responses-compatible endpoint."""
+    return ModelBinding.llm(
+        model=model,
+        api_key=_api_key(api_key, "minimax"),
+        base_url=base_url,
+        protocol="responses",
+        provider_name="minimax",
+        hosted_tools=hosted_tools,
         **params,
     )
 
@@ -173,6 +217,26 @@ def glm_anthropic(
     )
 
 
+def glm_responses(
+    *,
+    api_key: str | None = None,
+    model: str = "glm-5.4",
+    base_url: str = "",
+    hosted_tools: Sequence[Mapping[str, Any]] | None = None,
+    **params: Any,
+) -> ModelBinding:
+    """GLM chat over Zhipu's stateless Responses-compatible endpoint."""
+    return ModelBinding.llm(
+        model=model,
+        api_key=_api_key(api_key, "glm"),
+        base_url=base_url,
+        protocol="responses",
+        provider_name="glm",
+        hosted_tools=hosted_tools,
+        **params,
+    )
+
+
 def qwen(
     *,
     api_key: str | None = None,
@@ -197,6 +261,28 @@ def qwen(
         base_url=base_url or _bailian_host(workspace_id, region, "compatible-mode/v1"),
         protocol="openai",
         provider_name="qwen",
+        **params,
+    )
+
+
+def qwen_responses(
+    *,
+    api_key: str | None = None,
+    model: str = "qwen3.8-flash",
+    base_url: str = "",
+    workspace_id: str = "",
+    region: str = "cn-beijing",
+    hosted_tools: Sequence[Mapping[str, Any]] | None = None,
+    **params: Any,
+) -> ModelBinding:
+    """Qwen chat over DashScope's stateless Responses-compatible endpoint."""
+    return ModelBinding.llm(
+        model=model,
+        api_key=_api_key(api_key, "qwen"),
+        base_url=base_url or _bailian_host(workspace_id, region, "compatible-mode/v1"),
+        protocol="responses",
+        provider_name="qwen",
+        hosted_tools=hosted_tools,
         **params,
     )
 

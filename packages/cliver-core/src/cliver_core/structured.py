@@ -111,13 +111,15 @@ def schema_instruction(schema: Any) -> str:
 def protocol_options(protocol: str, *, schema: Any, mode: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
     """Request options carrying the mode's wire mapping — caller keys always win.
 
-    OpenAI-protocol endpoints: ``auto`` sends ``{"type": "json_object"}``
+    OpenAI Chat Completions endpoints: ``auto`` sends ``{"type": "json_object"}``
     (broad compatibility; the schema instruction still carries the shape) and
     ``json_schema`` sends the strict schema.  Anthropic-protocol endpoints:
     ``auto``/``json_schema`` send ``output_config.format`` and
-    ``json_object`` degrades to prompt mode (no wire option).  The protocol is
-    read from the primary ``llm`` binding; callers whose fallbacks speak the
-    other protocol should pass ``mode="prompt"`` or explicit options.
+    ``json_object`` degrades to prompt mode (no wire option).  Responses-protocol
+    endpoints send ``text.format`` (``json_object`` or strict ``json_schema``).
+    The protocol is read from the primary ``llm`` binding; callers whose
+    fallbacks speak another protocol should pass ``mode="prompt"`` or explicit
+    options.
     """
     merged = dict(options or {})
     if mode == "prompt":
@@ -128,6 +130,21 @@ def protocol_options(protocol: str, *, schema: Any, mode: str, options: dict[str
             return merged
         if "output_config" not in merged:
             merged["output_config"] = {"format": {"type": "json_schema", "schema": shape}}
+        return merged
+    if protocol == "responses":
+        if "text" in merged:
+            return merged
+        if mode == "json_schema":
+            merged["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": schema_name(schema),
+                    "schema": shape,
+                    "strict": True,
+                }
+            }
+        else:  # auto
+            merged["text"] = {"format": {"type": "json_object"}}
         return merged
     if "response_format" in merged:
         return merged

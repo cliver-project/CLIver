@@ -15,6 +15,7 @@ import base64
 from cliver_core.provider import Provider
 from cliver_core.provider.media_shapes import MINIMAX_IMAGE, MINIMAX_TTS
 from cliver_core.provider.providers.anthropic import AnthropicProvider
+from cliver_core.provider.providers.responses import OpenAIResponsesProvider
 
 
 class _MiniMaxBase(Provider):
@@ -171,3 +172,10 @@ class MiniMaxAnthropicProvider(_MiniMaxBase, AnthropicProvider):
     protocol = "anthropic"  # explicit: the mixin's "" opt-out precedes the base in MRO
     default_base_url = "https://api.minimaxi.com/anthropic"
     _anthropic_use_bearer_auth = True
+
+
+class MiniMaxResponsesProvider(OpenAIResponsesProvider):
+    """MiniMax Responses-compatible endpoint (stateless, verified live)."""
+
+    brand = "minimax"
+    default_base_url = "https://api.minimaxi.com/v1"

@@ -89,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  CLIVER_MODEL      chat model (with --model)\n"
             "  CLIVER_PROVIDER   known provider brand (with --provider)\n"
             "  CLIVER_BASE_URL   endpoint for any compatible server (with --base-url)\n"
-            "  CLIVER_PROTOCOL   openai (default) or anthropic (with --protocol)\n"
+            "  CLIVER_PROTOCOL   openai (default), anthropic, or responses (with --protocol)\n"
             "  CLIVER_API_KEY    API key; otherwise the brand's variable (DEEPSEEK_API_KEY, ...)\n"
             "  CLIVER_SYSTEM_ONE_PROVIDER  bailian, typesafe, laya, or a custom endpoint\n"
             "  CLIVER_SYSTEM_ONE_MODEL     decision model (optional for bailian/typesafe)\n"
@@ -123,7 +123,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", help="endpoint base URL (default: CLIVER_BASE_URL)")
     parser.add_argument(
         "--protocol",
-        choices=("openai", "anthropic"),
+        choices=("openai", "anthropic", "responses"),
         help="wire protocol (default: CLIVER_PROTOCOL or openai)",
     )
     parser.add_argument("--skill", help="run this skill with the prompt")

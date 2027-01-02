@@ -186,6 +186,47 @@ def test_unknown_purpose_or_binding_key_is_rejected(tmp_path: Path) -> None:
         load_config(config_dir=config_dir, cwd=tmp_path / "project", home=tmp_path / "home", env={})
 
 
+def test_responses_llm_binding_accepts_hosted_tools(tmp_path: Path) -> None:
+    config_dir = tmp_path / "conf"
+    write_config(
+        config_dir / "config.json",
+        {
+            "models": {
+                "llm": {
+                    "model": "deepseek-v4-flash",
+                    "provider": "deepseek",
+                    "protocol": "responses",
+                    "api_key": "k",
+                    "hosted_tools": [{"type": "web_search"}, {"type": "code_interpreter"}],
+                }
+            }
+        },
+    )
+
+    config = load_config(config_dir=config_dir, cwd=tmp_path / "project", home=tmp_path / "home", env={})
+    binding = config.models["llm"][0]
+    assert binding.protocol == "responses"
+    assert binding.hosted_tools == ({"type": "web_search"}, {"type": "code_interpreter"})
+
+    write_config(
+        config_dir / "config.json",
+        {"models": {"llm": {"model": "m", "base_url": "https://example.test/v1", "hosted_tools": "web_search"}}},
+    )
+    with pytest.raises(ValueError, match="hosted_tools must be a list of objects"):
+        load_config(config_dir=config_dir, cwd=tmp_path / "project", home=tmp_path / "home", env={})
+
+    write_config(
+        config_dir / "config.json",
+        {
+            "models": {
+                "llm": {"model": "m", "protocol": "openai", "base_url": "https://example.test/v1", "hosted_tools": []}
+            }
+        },
+    )
+    config = load_config(config_dir=config_dir, cwd=tmp_path / "project", home=tmp_path / "home", env={})
+    assert config.models["llm"][0].hosted_tools == ()
+
+
 def test_selector_section_maps_to_the_selector_environment(tmp_path: Path) -> None:
     config_dir = tmp_path / "conf"
     write_config(

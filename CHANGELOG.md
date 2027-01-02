@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`cliver-core`: OpenAI Responses API support (stateless phase 1)** — new `responses`
+  protocol/provider (`OpenAIResponsesProvider`) and builtin `OpenAIResponsesSDK` transport,
+  separate from Chat Completions. Stateless by design (`store: false`, full history in
+  `input`; `previous_response_id`, conversations, and background responses rejected), function
+  tools mapped from `CLIverTool`, canonical message/tool mapping, typed output-item
+  round-tripping through `CLIverMessage.native` (reasoning, message, function_call), semantic
+  SSE streaming, usage, failover, client options, and `chat_structured()` `text.format`.
+  Live-verified presets: `deepseek_responses()`, `glm_responses()`, `minimax_responses()`,
+  `qwen_responses()`; `protocol="responses"` works with `provider_name="openai"` and any
+  compatible `base_url`. CLI `--protocol responses` / `CLIVER_PROTOCOL=responses`.
+  **Hosted tools** are opt-in raw Responses descriptors via `hosted_tools=[...]` on
+  `ModelBinding.llm`, the `*_responses` presets, or `models.llm[].hosted_tools` in config;
+  they stay outside CLIver's tool registry, permission/execution policy, and System One
+  selection. Returned hosted-tool items are exposed on `CLIverMessage.hosted_tool_calls`,
+  `request_info["hosted_tools"]`, and compact
+  `AgentRunTrace.iterations[].hosted_tool_calls` types. Live-verified hosted web search across
+  all four brands (DeepSeek uses `deepseek-v4-pro` + `web_search`, or `deepseek-v4-flash` +
+  `deepseek_web_search`).
 - **`cliver`: MCP inspection and direct actions** — `cliver mcp --server NAME` scopes the
   listing or an action to one configured server; `--resources` and `--prompts` list resource
   and prompt metadata alongside the existing `--tools` listing (without starting unrelated

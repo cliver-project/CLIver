@@ -1747,6 +1747,7 @@ class AgentCore:
             last_usage = response.usage
             msg = response.message
             tool_calls = msg.tool_calls or []
+            hosted_tool_calls = self._hosted_tool_types(msg)
             recorder.record_proposed_tool_calls(_iteration, tool_calls)
             recorder.record_iteration(
                 AgentIterationTrace(
@@ -1757,6 +1758,7 @@ class AgentCore:
                     usage=response.usage,
                     advertised_tools=advertised_tools,
                     advertised_skills=advertised_skills,
+                    hosted_tool_calls=hosted_tool_calls,
                     active_skill=active_skill,
                     compacted=compacted,
                     tool_call_ids=[tc.id for tc in tool_calls],
@@ -1974,6 +1976,7 @@ class AgentCore:
             # passthrough-converts on the next request.
             assistant = CLIverMessage.from_native(final_native, provider.protocol)
             tool_calls = assistant.tool_calls or []
+            hosted_tool_calls = self._hosted_tool_types(assistant)
             recorder.record_proposed_tool_calls(_iteration, tool_calls)
             recorder.record_iteration(
                 AgentIterationTrace(
@@ -1984,6 +1987,7 @@ class AgentCore:
                     usage=final_usage,
                     advertised_tools=advertised_tools,
                     advertised_skills=advertised_skills,
+                    hosted_tool_calls=hosted_tool_calls,
                     active_skill=active_skill,
                     compacted=compacted,
                     tool_call_ids=[tc.id for tc in tool_calls],
@@ -2070,6 +2074,15 @@ class AgentCore:
         )
 
     # ── Tool execution (shared by both loops) ─────────────────
+
+    @staticmethod
+    def _hosted_tool_types(message: CLIverMessage) -> list[str]:
+        """Provider-hosted tool item types returned on one assistant message."""
+        return [
+            str(item.get("type"))
+            for item in (message.hosted_tool_calls or ())
+            if isinstance(item, dict) and item.get("type")
+        ]
 
     @staticmethod
     def _record_trace_skill(

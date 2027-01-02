@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import inspect
 import logging
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from cliver_core.client_options import ClientOptions, resolve_client_options
 from cliver_core.events import EventHandler
@@ -60,16 +62,34 @@ def _get_deepseek_anthropic():
     return DeepSeekAnthropicProvider
 
 
+def _get_deepseek_responses():
+    from cliver_core.provider.providers.deepseek import DeepSeekResponsesProvider
+
+    return DeepSeekResponsesProvider
+
+
 def _get_minimax_anthropic():
     from cliver_core.provider.providers.minimax import MiniMaxAnthropicProvider
 
     return MiniMaxAnthropicProvider
 
 
+def _get_minimax_responses():
+    from cliver_core.provider.providers.minimax import MiniMaxResponsesProvider
+
+    return MiniMaxResponsesProvider
+
+
 def _get_openai_provider():
     from cliver_core.provider.providers.openai import OpenAIProvider
 
     return OpenAIProvider
+
+
+def _get_openai_responses_provider():
+    from cliver_core.provider.providers.responses import OpenAIResponsesProvider
+
+    return OpenAIResponsesProvider
 
 
 def _get_anthropic_provider():
@@ -88,6 +108,12 @@ def _get_glm_anthropic():
     from cliver_core.provider.providers.glm import GLMAnthropicProvider
 
     return GLMAnthropicProvider
+
+
+def _get_glm_responses():
+    from cliver_core.provider.providers.glm import GLMResponsesProvider
+
+    return GLMResponsesProvider
 
 
 def _get_ollama_provider():
@@ -114,6 +140,12 @@ def _get_qwen_provider():
     return QwenProvider
 
 
+def _get_qwen_responses():
+    from cliver_core.provider.providers.qwen import QwenResponsesProvider
+
+    return QwenResponsesProvider
+
+
 def _get_qwen_image_provider():
     from cliver_core.provider.providers.qwen_image import QwenImageProvider
 
@@ -125,14 +157,18 @@ def _get_qwen_image_provider():
 # falls back to the protocol-default class in ``resolve_provider_class``
 # and carries no default endpoint.
 _BRAND_PROTOCOL_FACTORIES: dict[str, dict[str, "callable"]] = {
-    "deepseek": {"openai": _get_deepseek_openai, "anthropic": _get_deepseek_anthropic},
+    "deepseek": {
+        "openai": _get_deepseek_openai,
+        "anthropic": _get_deepseek_anthropic,
+        "responses": _get_deepseek_responses,
+    },
     # MiniMax chat rides its Anthropic-compatible endpoint only (no openai
     # leaf); the openai-protocol combo takes the protocol-default fallback
     # and needs an explicit base_url.
-    "minimax": {"anthropic": _get_minimax_anthropic},
-    "glm": {"openai": _get_glm_provider, "anthropic": _get_glm_anthropic},
+    "minimax": {"anthropic": _get_minimax_anthropic, "responses": _get_minimax_responses},
+    "glm": {"openai": _get_glm_provider, "anthropic": _get_glm_anthropic, "responses": _get_glm_responses},
     "ollama": {"openai": _get_ollama_provider},
-    "openai": {"openai": _get_openai_provider},
+    "openai": {"openai": _get_openai_provider, "responses": _get_openai_responses_provider},
     "anthropic": {"anthropic": _get_anthropic_provider},
     # Seedance (Volcano Engine Ark): OpenAI-compatible chat + async-task
     # video; media beyond video reports unsupported.
@@ -141,7 +177,7 @@ _BRAND_PROTOCOL_FACTORIES: dict[str, dict[str, "callable"]] = {
     # on /api/v1 (chat is the separate OpenAI-compatible "qwen" brand).
     "dashscope": {"openai": _get_dashscope_provider},
     # Qwen chat on DashScope's OpenAI-compatible endpoint.
-    "qwen": {"openai": _get_qwen_provider},
+    "qwen": {"openai": _get_qwen_provider, "responses": _get_qwen_responses},
     # Qwen-Image: synchronous reference-aware image generation on /api/v1.
     "qwen-image": {"openai": _get_qwen_image_provider},
 }
@@ -167,7 +203,7 @@ API_KEY_ENV: dict[str, tuple[str, ...]] = {
 
 # The wire protocols a provider class can speak.  Anything else is a
 # configuration error — never silently normalized to a protocol.
-_PROTOCOLS = ("openai", "anthropic")
+_PROTOCOLS = ("openai", "anthropic", "responses")
 
 
 def _brand_class(brand: str, protocol: str) -> type[Provider] | None:
@@ -180,7 +216,11 @@ def _protocol_default_class(protocol: str) -> type[Provider]:
     """The protocol's standard class — used when no exact brand entry applies."""
     if protocol not in _PROTOCOLS:
         raise ValueError(f"Unknown protocol '{protocol}'. Supported: {list(_PROTOCOLS)}")
-    return _get_anthropic_provider() if protocol == "anthropic" else _get_openai_provider()
+    if protocol == "anthropic":
+        return _get_anthropic_provider()
+    if protocol == "responses":
+        return _get_openai_responses_provider()
+    return _get_openai_provider()
 
 
 def resolve_provider_class(
@@ -216,6 +256,7 @@ def create_provider(
     client_timeout: float | None = None,
     client_max_retries: int | None = None,
     wire_shape: str | None = None,
+    hosted_tools: Sequence[Mapping[str, Any]] | None = None,
 ) -> Provider:
     """Create a Provider instance.
 
@@ -228,7 +269,7 @@ def create_provider(
     3. Unknown names and brands without an entry for *protocol* select the
        protocol-default class with **no** default endpoint — *base_url* is
        then required.  This is the open door for unlisted vendors: any
-       OpenAI- or Anthropic-compatible endpoint works, no registry entry
+       OpenAI-, Anthropic-, or Responses-compatible endpoint works, no registry entry
        needed — pass *base_url* with the right *protocol*.
 
     Args:
@@ -303,7 +344,7 @@ def create_provider(
         raise ValueError(
             f"No base_url for protocol '{protocol}'"
             + (f" and provider_name '{provider_name}'" if provider_name else "")
-            + " — pass base_url explicitly (any OpenAI- or Anthropic-compatible endpoint"
+            + " — pass base_url explicitly (any OpenAI-, Anthropic-, or Responses-compatible endpoint"
             + " works; no registry entry needed).  Only these exact provider_name values"
             + f" carry a built-in default endpoint: {known}"
         )
@@ -322,6 +363,16 @@ def create_provider(
                 f"client_timeout/client_max_retries are not supported by {cls.__name__}; "
                 "they apply only to providers that build an SDK client (OpenAI/Anthropic protocol providers)."
             )
+
+    if hosted_tools:
+        if not getattr(cls, "supports_hosted_tools", False):
+            raise ValueError(
+                f"hosted_tools are not supported by {cls.__name__}; "
+                "they apply only to Responses protocol providers (protocol='responses')."
+            )
+        kwargs_hosted_tools = tuple(dict(tool) for tool in hosted_tools)
+    else:
+        kwargs_hosted_tools = None
 
     kwargs: dict[str, object] = {
         "api_key": api_key,
@@ -348,6 +399,8 @@ def create_provider(
             kwargs["client_max_retries"] = options.max_retries
     if wire_shape is not None:
         kwargs["wire_shape"] = wire_shape
+    if kwargs_hosted_tools is not None:
+        kwargs["hosted_tools"] = kwargs_hosted_tools
     return cls(**kwargs)
 
 

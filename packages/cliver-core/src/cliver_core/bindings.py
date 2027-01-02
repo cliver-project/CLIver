@@ -74,7 +74,7 @@ import inspect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from types import TracebackType
-from typing import Any, AsyncIterator, Awaitable, Callable, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
 from cliver_core.client_options import ClientOptions, resolve_client_options
 from cliver_core.errors import CapabilityNotSupported, LoopAffinityError
@@ -163,6 +163,11 @@ class ModelBinding:
     # Like ``path`` it says *how* the request is built, and is never sent in
     # the request body.  Only meaningful on image/video/tts bindings; a brand
     # with one shape per purpose needs none (the provider default applies).
+    hosted_tools: tuple[dict[str, Any], ...] = ()
+    # Provider-hosted Responses tool descriptors (``{"type": "web_search", ...}``)
+    # declared explicitly by the application.  Responses protocol only; these
+    # are provider-side capabilities, never CLIver tools (no ToolRegistry,
+    # permission gate, or execution policy applies).
     on_event: EventHandler | None = field(default=None, repr=False, compare=False)
     # Subscriber for the provider this binding builds (sync or async).
     # Applied at construction, so inference events fire before/after every
@@ -243,6 +248,21 @@ class ModelBinding:
                     f"wire shape '{self.wire_shape}' is for {shape.purpose} requests, "
                     f"not this binding's purpose ('{self.purpose}')"
                 )
+        if self.hosted_tools:
+            if self.purpose is not None and self.purpose != "llm":
+                raise ValueError("hosted_tools apply to llm bindings only")
+            if self.protocol != "responses":
+                raise ValueError("hosted_tools require protocol='responses'")
+            if self.provider is not None:
+                raise ValueError(
+                    "hosted_tools apply only to a provider the binding builds; "
+                    "pass hosted_tools to the supplied provider directly instead."
+                )
+            from cliver_core.provider.providers.responses import normalize_hosted_tools
+
+            self.hosted_tools = normalize_hosted_tools(self.hosted_tools)
+        elif self.hosted_tools is not None:
+            self.hosted_tools = ()
 
     def __repr__(self) -> str:
         """Show the binding's state without secret material.
@@ -258,7 +278,7 @@ class ModelBinding:
             f"ModelBinding(model={self.model!r}, provider={self.provider!r}, "
             f"base_url={self.base_url!r}, protocol={self.protocol!r}, "
             f"provider_name={self.provider_name!r}, provider_class={self.provider_class!r}, "
-            f"path={self.path!r}, wire_shape={self.wire_shape!r}, "
+            f"path={self.path!r}, wire_shape={self.wire_shape!r}, hosted_tools={self.hosted_tools!r}, "
             f"client_options={self._effective_client!r}, "
             f"client_timeout={self.client_timeout!r}, client_max_retries={self.client_max_retries!r}, "
             f"purpose={self.purpose!r}, params={self.params!r}, "
@@ -279,6 +299,7 @@ class ModelBinding:
         provider: Provider | None = None,
         path: str | None = None,
         wire_shape: str | None = None,
+        hosted_tools: Sequence[Mapping[str, Any]] | None = None,
         on_event: EventHandler | None = None,
         credential_provider: CredentialProvider | None = None,
         client_timeout: float | None = None,
@@ -326,6 +347,7 @@ class ModelBinding:
             base_url=base_url,
             protocol=protocol,
             provider_name=provider_name,
+            hosted_tools=tuple(hosted_tools) if hosted_tools else (),
             on_event=on_event,
             credential_provider=credential_provider,
             client_timeout=client_timeout,
@@ -757,6 +779,7 @@ class ModelBinding:
                     client_timeout=self.client_timeout,
                     client_max_retries=self.client_max_retries,
                     wire_shape=self.wire_shape,
+                    hosted_tools=self.hosted_tools or None,
                 )
             provider = self._built
         if not self._is_loop_agnostic(provider):
@@ -934,6 +957,7 @@ class ModelBinding:
             client_timeout=self.client_timeout,
             client_max_retries=self.client_max_retries,
             wire_shape=self.wire_shape,
+            hosted_tools=self.hosted_tools or None,
         )
         previous, self._built = self._built, replacement
         self.api_key = credential
