@@ -84,6 +84,16 @@ class AgentSkillTrace(BaseModel):
     files_read: list[str] = Field(default_factory=list)
 
 
+class AgentDecisionTrace(BaseModel):
+    """One System One decision stage: what was considered and what survived."""
+
+    stage: Literal["mcp_servers", "tools", "skills"]
+    outcome: Literal["selected", "skipped", "fallback"]
+    candidate_count: int
+    selected: list[str] = Field(default_factory=list)
+    reason: str | None = None
+
+
 class AgentRunTrace(BaseModel):
     """Compact, versioned trace of one ``chat`` / ``stream`` / skill run."""
 
@@ -95,18 +105,20 @@ class AgentRunTrace(BaseModel):
     iterations: list[AgentIterationTrace] = Field(default_factory=list)
     tool_calls: list[AgentToolCallTrace] = Field(default_factory=list)
     skills: list[AgentSkillTrace] = Field(default_factory=list)
+    decisions: list[AgentDecisionTrace] = Field(default_factory=list)
 
 
 class RunTraceRecorder:
     """Mutable accumulator used by AgentCore while a run executes."""
 
-    def __init__(self, run_id: str | None) -> None:
+    def __init__(self, run_id: str | None, decisions: Sequence[AgentDecisionTrace] | None = None) -> None:
         self.run_id = run_id
         self._started = time.monotonic()
         self._iterations: list[AgentIterationTrace] = []
         self._tool_calls: dict[str, AgentToolCallTrace] = {}
         self._tool_order: list[str] = []
         self._skills: list[AgentSkillTrace] = []
+        self._decisions = [decision.model_copy(deep=True) for decision in decisions or ()]
 
     def record_proposed_tool_calls(self, iteration: int, tool_calls: Sequence[ToolCall]) -> None:
         for call in tool_calls:
@@ -213,6 +225,7 @@ class RunTraceRecorder:
             iterations=[iteration.model_copy(deep=True) for iteration in self._iterations],
             tool_calls=tool_calls,
             skills=skills,
+            decisions=[decision.model_copy(deep=True) for decision in self._decisions],
         )
 
 
@@ -277,6 +290,7 @@ def record_tool_event(event: ToolEvent) -> None:
 
 
 __all__ = [
+    "AgentDecisionTrace",
     "AgentIterationTrace",
     "AgentModelAttemptTrace",
     "AgentRunTrace",

@@ -28,7 +28,7 @@ def patch_cli(
 
     monkeypatch.setattr(cli, "llm_binding_from_env", fail)
     monkeypatch.setattr(cli, "system_one_binding_from_env", fail)
-    monkeypatch.setattr(cli, "selector_from_env", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "build_agent", fail)
     if selection is not None:
         monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: selection)

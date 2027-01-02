@@ -19,6 +19,7 @@ from cliver_core import AgentCore, CLIverTool, Decision, ModelBinding, ModelBind
 from cliver_core.events import InferenceEvent, InferenceEventType, ToolEvent, ToolEventType
 from cliver_core.local import LocalSystemOneProvider, local_system_one
 from cliver_core.provider.providers import API_KEY_ENV
+from cliver_core.system_one import SystemOnePolicy
 from cliver_core.system_one.selector import SystemOneSelector
 from cliver_core.tools import discover_builtin_tools
 
@@ -34,6 +35,7 @@ __all__ = [
     "make_permission_callback",
     "selector_from_env",
     "system_one_binding_from_env",
+    "system_one_policy_from_env",
 ]
 
 
@@ -230,17 +232,11 @@ def selector_from_env(
     system_one_binding: ModelBinding | None,
     env: Mapping[str, str] | None = None,
 ) -> SystemOneSelector | None:
-    """Build the candidate selector when ``CLIVER_SELECTOR`` is on.
+    """Build the legacy candidate selector when ``CLIVER_SELECTOR`` is on.
 
-    Selection activates per category only when the candidate count exceeds
-    ``CLIVER_SELECTOR_MIN_TOOLS`` / ``CLIVER_SELECTOR_MIN_SKILLS``.  The
-    switch alone is not enough: without a configured System One model the
-    selector stays off (with a warning), because the main model receives
-    every candidate as before.
-
-    The close read defaults on for hosted decision models and off for a
-    local model (laya), whose wide pass ranks more reliably than its
-    full-detail answers; ``CLIVER_SELECTOR_CLOSE_READ`` overrides either.
+    Kept for callers that still mount ``SystemOneSelector`` as
+    ``candidate_selector``.  The CLI uses :func:`system_one_policy_from_env`
+    with the core auto decision path instead.
     """
     values = os.environ if env is None else env
     if not _env_bool(values, "CLIVER_SELECTOR", False):
@@ -272,6 +268,47 @@ def selector_from_env(
     )
 
 
+def system_one_policy_from_env(
+    system_one_binding: ModelBinding | None,
+    env: Mapping[str, str] | None = None,
+) -> SystemOnePolicy | None:
+    """Build the core System One decision policy when ``CLIVER_SELECTOR`` is on.
+
+    Thresholds mirror the policy defaults (3 servers / 10 tools / 5 skills):
+    a stage decides only when candidates exceed its threshold, so small
+    inventories skip the decision model.  ``CLIVER_SELECTOR_CLOSE_READ``
+    defaults to the binding's protocol behavior (off for local laya, on for
+    HTTP) via the policy's ``None``.
+    """
+    values = os.environ if env is None else env
+    if not _env_bool(values, "CLIVER_SELECTOR", False):
+        return None
+    if system_one_binding is None:
+        print(
+            "warning: CLIVER_SELECTOR is on but no System One model is configured; "
+            "set CLIVER_SYSTEM_ONE_PROVIDER (bailian/typesafe/laya, or a custom "
+            "CLIVER_SYSTEM_ONE_BASE_URL plus MODEL) to enable selection.",
+            file=sys.stderr,
+        )
+        return None
+
+    close_raw = values.get("CLIVER_SELECTOR_CLOSE_READ", "").strip()
+    timeout_raw = values.get("CLIVER_SELECTOR_TIMEOUT", "").strip()
+    return SystemOnePolicy(
+        min_mcp_servers=_env_int(values, "CLIVER_SELECTOR_MIN_SERVERS", 3),
+        min_tools=_env_int(values, "CLIVER_SELECTOR_MIN_TOOLS", 10),
+        min_skills=_env_int(values, "CLIVER_SELECTOR_MIN_SKILLS", 5),
+        top_k_mcp_servers=_env_int(values, "CLIVER_SELECTOR_TOP_K_SERVERS", 3, minimum=1),
+        top_k_tools=_env_int(values, "CLIVER_SELECTOR_TOP_K_TOOLS", 10, minimum=1),
+        top_k_skills=_env_int(values, "CLIVER_SELECTOR_TOP_K_SKILLS", 5, minimum=1),
+        chunk_size=_env_int(values, "CLIVER_SELECTOR_CHUNK_SIZE", 20, minimum=1),
+        shortlist=_env_int(values, "CLIVER_SELECTOR_SHORTLIST", 12, minimum=1),
+        close_read=_env_bool(values, "CLIVER_SELECTOR_CLOSE_READ", False) if close_raw else None,
+        fit_threshold=_env_float(values, "CLIVER_SELECTOR_FIT_THRESHOLD", 0.3),
+        timeout=_env_positive_float(values, "CLIVER_SELECTOR_TIMEOUT") if timeout_raw else None,
+    )
+
+
 def build_agent(
     binding: ModelBinding | ModelBindings,
     *,
@@ -282,6 +319,8 @@ def build_agent(
     on_event=None,
     system_one_binding: ModelBinding | None = None,
     candidate_selector=None,
+    use_system_one: bool = False,
+    system_one_policy: SystemOnePolicy | None = None,
     mcp_client=None,
     skill_sources: Iterable[str | Path] = (),
     web_tools: Iterable[CLIverTool] = (),
@@ -310,6 +349,8 @@ def build_agent(
         ),
         permission_callback=permission_callback,
         candidate_selector=candidate_selector,
+        use_system_one=use_system_one,
+        system_one_policy=system_one_policy,
         on_event=on_event,
         builtin_system_prompt=_system_prompt(working_dir),
     )

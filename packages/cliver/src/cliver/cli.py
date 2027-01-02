@@ -22,8 +22,8 @@ from cliver.app import (
     load_environment,
     make_event_logger,
     make_permission_callback,
-    selector_from_env,
     system_one_binding_from_env,
+    system_one_policy_from_env,
 )
 from cliver.config import CLIConfig, MCPSelection, create_mcp_client, load_config
 from cliver.listing import (
@@ -97,8 +97,10 @@ def build_parser() -> argparse.ArgumentParser:
             "  CLIVER_SYSTEM_ONE_WORKSPACE_ID  Bailian workspace id; optional with BASE_URL\n"
             "                            (REGION: CLIVER_SYSTEM_ONE_REGION)\n"
             "  CLIVER_SYSTEM_ONE_API_KEY   key; else DASHSCOPE_API_KEY / TYPESAFE_API_KEY\n"
-            "  CLIVER_SELECTOR   on/off: rank tools and skills with System One\n"
-            "  CLIVER_SELECTOR_MIN_TOOLS, CLIVER_SELECTOR_MIN_SKILLS  activation thresholds\n"
+            "  CLIVER_SELECTOR   on/off: route MCP servers, tools, and skills with System One\n"
+            "  CLIVER_SELECTOR_MIN_SERVERS, CLIVER_SELECTOR_MIN_TOOLS, CLIVER_SELECTOR_MIN_SKILLS\n"
+            "                      activation thresholds (defaults: 3 servers, 10 tools, 5 skills;\n"
+            "                      a stage decides only when candidates exceed the threshold)\n"
             "  CLIVER_CONF_DIR   config directory; {config_dir}/.env is loaded at startup\n"
             "  CLIVER_CONFIG     explicit JSON config file (default: user + project config.json)\n"
             "  CLIVER_SEARCH_PROVIDER  web search API: deepseek, tavily, brave, serper, bocha\n"
@@ -284,12 +286,12 @@ def main(argv: list[str] | None = None) -> int:
         mcp = create_mcp_client(config, cwd=Path.cwd())
         _report_mcp(mcp)
         if config.selector_env:
-            candidate_selector = selector_from_env(
+            system_one_policy = system_one_policy_from_env(
                 system_one_binding,
                 env={**config.selector_env, **os.environ},
             )
         else:
-            candidate_selector = selector_from_env(system_one_binding)
+            system_one_policy = system_one_policy_from_env(system_one_binding)
         web_tools = build_web_tools(config)
         agent = build_agent(
             model_bindings if model_bindings is not None else run_binding,
@@ -297,7 +299,8 @@ def main(argv: list[str] | None = None) -> int:
             permission_callback=make_permission_callback(assume_yes=args.yes),
             on_event=make_event_logger(),
             system_one_binding=None if model_bindings is not None else system_one_binding,
-            candidate_selector=candidate_selector,
+            use_system_one=system_one_policy is not None,
+            system_one_policy=system_one_policy,
             mcp_client=mcp.client,
             skill_sources=config.skill_sources,
             web_tools=web_tools,

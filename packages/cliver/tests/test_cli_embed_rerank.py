@@ -70,7 +70,7 @@ def patch_chat(monkeypatch, fake: FakeAgent) -> None:
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "build_agent", lambda binding, **kwargs: fake)
 
 

@@ -203,11 +203,13 @@ _WEB_PROVIDER_KEYS = {
 _WEB_SECRET_KEYS = {"secret_id", "secret_id_env", "secret_key", "secret_key_env", "session_token"}
 _VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
-#: Selector config key → the environment variable ``selector_from_env`` reads.
+#: Selector config key → the environment variable the policy helper reads.
 _SELECTOR_ENV = {
     "enabled": "CLIVER_SELECTOR",
+    "min_servers": "CLIVER_SELECTOR_MIN_SERVERS",
     "min_tools": "CLIVER_SELECTOR_MIN_TOOLS",
     "min_skills": "CLIVER_SELECTOR_MIN_SKILLS",
+    "top_k_servers": "CLIVER_SELECTOR_TOP_K_SERVERS",
     "top_k_tools": "CLIVER_SELECTOR_TOP_K_TOOLS",
     "top_k_skills": "CLIVER_SELECTOR_TOP_K_SKILLS",
     "chunk_size": "CLIVER_SELECTOR_CHUNK_SIZE",

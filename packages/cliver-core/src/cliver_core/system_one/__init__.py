@@ -14,6 +14,7 @@ narrowed before they reach the main model.
 
 from __future__ import annotations
 
+from cliver_core.system_one.policy import SystemOneDecision, SystemOnePolicy, SystemOneRouter
 from cliver_core.system_one.types import (
     Answer,
     Choice,
@@ -36,7 +37,10 @@ __all__ = [
     "Question",
     "Score",
     "ScoreAnswer",
+    "SystemOneDecision",
+    "SystemOnePolicy",
     "SystemOneResult",
+    "SystemOneRouter",
     "build_request",
     "parse_answers",
     "parse_result",

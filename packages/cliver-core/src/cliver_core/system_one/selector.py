@@ -36,34 +36,16 @@ Use it as the agent's cross-category guardrail::
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import Any, Sequence
 
 from cliver_core.bindings import ModelBinding
-from cliver_core.errors import ProviderError
 from cliver_core.skill import Skill
-from cliver_core.system_one.types import Choice, ChoiceAnswer, Noul, NoulAnswer, Question, SystemOneResult
+from cliver_core.system_one.ranker import RankCandidate, SystemOneRanker, one_line
 from cliver_core.tool import CLIverTool
 
 __all__ = ["SystemOneSelector"]
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class _Entry:
-    index: int
-    name: str
-    summary: str
-    detail: str
-    wide: float = 0.0
-    fit: float | None = None
-    choice_score: float = 0.0
-
-
-def _one_line(text: str, limit: int) -> str:
-    """Collapse whitespace and truncate — criteria values are one-line text."""
-    return " ".join((text or "").split())[:limit]
 
 
 class SystemOneSelector:
@@ -156,6 +138,14 @@ class SystemOneSelector:
         self.summary_chars = summary_chars
         self.detail_chars = detail_chars
         self.timeout = timeout
+        self._ranker = SystemOneRanker(
+            binding=binding,
+            close_read=close_read,
+            fit_threshold=fit_threshold,
+            chunk_size=chunk_size,
+            shortlist=shortlist,
+            timeout=timeout,
+        )
 
     # ── AgentCore selector surfaces ───────────────────────────
 
@@ -207,20 +197,12 @@ class SystemOneSelector:
             logger.warning("System One %s selection skipped: duplicate candidate names", kind)
             return list(candidates)
 
-        await self._wide_pass(kind, entries, query)
-        ordered = sorted(entries, key=lambda entry: (-entry.wide, entry.index))[: self.shortlist]
-
-        if self.close_read:
-            ordered = await self._close_read(kind, ordered, query)
-            kept = [entry for entry in ordered if entry.fit is not None and entry.fit >= self.fit_threshold]
-            ordered = kept or ordered
-
-        chosen = sorted(entry.index for entry in ordered[:top_k])
+        chosen = await self._ranker.rank(kind, entries, query, top_k=top_k)
         return [candidates[index] for index in chosen]
 
-    def _entries(self, kind: str, candidates: Sequence[Any]) -> list[_Entry]:
-        entries: list[_Entry] = []
-        for index, candidate in enumerate(candidates):
+    def _entries(self, kind: str, candidates: Sequence[Any]) -> list[RankCandidate]:
+        entries: list[RankCandidate] = []
+        for candidate in candidates:
             if kind == "tools":
                 description = candidate.description or ""
                 detail_source = candidate.long_description or description
@@ -228,89 +210,10 @@ class SystemOneSelector:
                 description = candidate.description or ""
                 detail_source = f"{description}\n\n{candidate.body}" if candidate.body else description
             entries.append(
-                _Entry(
-                    index=index,
+                RankCandidate(
                     name=candidate.name,
-                    summary=_one_line(description, self.summary_chars),
-                    detail=_one_line(detail_source, self.detail_chars),
+                    summary=one_line(description, self.summary_chars),
+                    detail=one_line(detail_source, self.detail_chars),
                 )
             )
         return entries
-
-    async def _wide_pass(self, kind: str, entries: Sequence[_Entry], query: str) -> None:
-        """One ``Choice`` per chunk; merge probabilities into ``entry.wide``."""
-        singular = kind[:-1]
-        for chunk_index, start in enumerate(range(0, len(entries), self.chunk_size)):
-            chunk = list(entries[start : start + self.chunk_size])
-            question_name = f"{kind}_{chunk_index}"
-            question = Choice(
-                instructions=(
-                    f"User request:\n{query}\n\n"
-                    f"Which {singular} is most likely needed to fulfill this request? "
-                    "Choose the closest option even if none is a perfect match."
-                ),
-                criteria={entry.name: entry.summary for entry in chunk},
-            )
-            result = await self._predict(query, {question_name: question})
-            answer = result.answers.get(question_name)
-            if not isinstance(answer, ChoiceAnswer):
-                raise ProviderError(f"System One returned no choice answer for '{question_name}'")
-            for entry in chunk:
-                entry.wide = float(answer.probabilities.get(entry.name, 0.0))
-
-    async def _close_read(
-        self,
-        kind: str,
-        shortlist: Sequence[_Entry],
-        query: str,
-    ) -> list[_Entry]:
-        """One ``Choice`` over full details plus one ``Noul`` per candidate."""
-        singular = kind[:-1]
-        choice_name = f"{kind}_close"
-        questions: dict[str, Question] = {
-            choice_name: Choice(
-                instructions=(
-                    f"User request:\n{query}\n\n"
-                    f"Which {singular} is most likely needed to fulfill this request? "
-                    "Compare the detailed descriptions and choose the best match."
-                ),
-                criteria={entry.name: entry.detail for entry in shortlist},
-            )
-        }
-        for position, entry in enumerate(shortlist):
-            questions[f"{kind}_fit_{position}"] = Noul(
-                instructions=(
-                    f"User request:\n{query}\n\n"
-                    f"Would using the {singular} '{entry.name}' help fulfill this request?\n\n"
-                    f"{entry.detail}"
-                )
-            )
-
-        result = await self._predict(query, questions)
-        choice_answer = result.answers.get(choice_name)
-        if not isinstance(choice_answer, ChoiceAnswer):
-            raise ProviderError(f"System One returned no choice answer for '{choice_name}'")
-        for position, entry in enumerate(shortlist):
-            fit_answer = result.answers.get(f"{kind}_fit_{position}")
-            if not isinstance(fit_answer, NoulAnswer):
-                raise ProviderError(f"System One returned no noul answer for '{kind}_fit_{position}'")
-            entry.fit = float(fit_answer.noul)
-            entry.choice_score = float(choice_answer.probabilities.get(entry.name, 0.0))
-
-        # The Choice over full details is the ranking; the per-candidate Noul is
-        # only the relevance gate applied by the caller.  Ranking by ``fit``
-        # instead would let an uncalibrated yes/no answer reorder strong
-        # candidates out of the top-k (observed with local laya).
-        return sorted(shortlist, key=lambda entry: (-entry.choice_score, entry.index))
-
-    async def _predict(self, query: str, questions: dict[str, Question]) -> SystemOneResult:
-        options = dict(self.binding.call_defaults())
-        if self.timeout is not None:
-            options["timeout"] = self.timeout
-        async with self.binding.lease_provider() as provider:
-            return await provider.system_one(
-                state=query,
-                questions=questions,
-                model=self.binding.model,
-                **options,
-            )

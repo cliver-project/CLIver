@@ -235,13 +235,18 @@ class MCPClient:
             servers: If given, only return tools from these server names.
                 ``None`` means every server; an empty list means none.
         """
+        groups = await self.get_tools_by_server(servers=servers)
+        tools: list[CLIverTool] = []
+        for group in groups.values():
+            tools.extend(group)
+        return tools
+
+    async def get_tools_by_server(self, servers: list[str] | None = None) -> dict[str, list[CLIverTool]]:
+        """Get discovered tools grouped by server name, in adapter order."""
         targets = (
             {s: self._adapters[s] for s in servers if s in self._adapters} if servers is not None else self._adapters
         )
-        tools: list[CLIverTool] = []
-        for adapter in targets.values():
-            tools.extend(adapter.tools)
-        return tools
+        return {name: list(adapter.tools) for name, adapter in targets.items()}
 
     async def call_tool(self, full_name: str, args: dict[str, Any]) -> list[dict]:
         """Call a tool by its full name: ``mcp__<server>__<tool>``.

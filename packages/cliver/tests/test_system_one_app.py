@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from cliver.app import build_agent, selector_from_env, system_one_binding_from_env
-from cliver_core import ModelBinding
+from cliver.app import build_agent, selector_from_env, system_one_binding_from_env, system_one_policy_from_env
+from cliver_core import ModelBinding, SystemOnePolicy
 from cliver_core.local import LocalSystemOneProvider
 from cliver_core.system_one.selector import SystemOneSelector
 
@@ -332,3 +332,99 @@ def test_build_agent_mounts_system_one_and_the_selector(tmp_path):
     assert agent.bindings.llm is llm
     assert agent.bindings.system_one is system_one
     assert agent.candidate_selector is selector
+
+
+def test_policy_is_off_by_default_and_warns_without_a_binding(capsys):
+    assert system_one_policy_from_env(None, {}) is None
+    assert system_one_policy_from_env(None, {"CLIVER_SELECTOR": "on"}) is None
+    assert "no System One model is configured" in capsys.readouterr().err
+
+
+def test_policy_reads_thresholded_defaults_and_tuning_from_env():
+    binding = system_one_binding_from_env(
+        {
+            "CLIVER_SYSTEM_ONE_MODEL": "decision-model-preview",
+            "CLIVER_SYSTEM_ONE_PROVIDER": "typesafe",
+            "TYPESAFE_API_KEY": "test-typesafe-key",
+        }
+    )
+
+    default = system_one_policy_from_env(binding, {"CLIVER_SELECTOR": "on"})
+    assert default == SystemOnePolicy()
+    assert (default.min_mcp_servers, default.min_tools, default.min_skills) == (3, 10, 5)
+    assert default.close_read is None
+
+    tuned = system_one_policy_from_env(
+        binding,
+        {
+            "CLIVER_SELECTOR": "true",
+            "CLIVER_SELECTOR_MIN_SERVERS": "2",
+            "CLIVER_SELECTOR_MIN_TOOLS": "3",
+            "CLIVER_SELECTOR_MIN_SKILLS": "4",
+            "CLIVER_SELECTOR_TOP_K_SERVERS": "2",
+            "CLIVER_SELECTOR_TOP_K_TOOLS": "6",
+            "CLIVER_SELECTOR_TOP_K_SKILLS": "4",
+            "CLIVER_SELECTOR_CHUNK_SIZE": "10",
+            "CLIVER_SELECTOR_SHORTLIST": "8",
+            "CLIVER_SELECTOR_CLOSE_READ": "off",
+            "CLIVER_SELECTOR_FIT_THRESHOLD": "0.5",
+            "CLIVER_SELECTOR_TIMEOUT": "4.5",
+        },
+    )
+
+    assert tuned.min_mcp_servers == 2
+    assert tuned.min_tools == 3
+    assert tuned.min_skills == 4
+    assert tuned.top_k_mcp_servers == 2
+    assert tuned.top_k_tools == 6
+    assert tuned.top_k_skills == 4
+    assert tuned.chunk_size == 10
+    assert tuned.shortlist == 8
+    assert tuned.close_read is False
+    assert tuned.fit_threshold == 0.5
+    assert tuned.timeout == 4.5
+
+
+def test_policy_close_read_resolves_per_binding_and_explicit_env_wins():
+    local = system_one_policy_from_env(_laya_binding(), {"CLIVER_SELECTOR": "on"})
+    assert local is not None
+    assert local.close_read is None
+    assert local.resolved_close_read(_laya_binding()) is False
+
+    explicit = system_one_policy_from_env(
+        _laya_binding(),
+        {"CLIVER_SELECTOR": "on", "CLIVER_SELECTOR_CLOSE_READ": "on"},
+    )
+    assert explicit is not None
+    assert explicit.close_read is True
+
+
+def test_invalid_policy_boolean_is_rejected():
+    with pytest.raises(ValueError, match="CLIVER_SELECTOR"):
+        system_one_policy_from_env(_laya_binding(), {"CLIVER_SELECTOR": "maybe"})
+
+
+def test_build_agent_forwards_system_one_auto_policy(tmp_path):
+    llm = ModelBinding.llm(model="chat-model", api_key="k", base_url="https://chat.example.test/v1")
+    system_one = system_one_binding_from_env(
+        {
+            "CLIVER_SYSTEM_ONE_MODEL": "decision-model-preview",
+            "CLIVER_SYSTEM_ONE_PROVIDER": "typesafe",
+            "TYPESAFE_API_KEY": "test-typesafe-key",
+        }
+    )
+    policy = SystemOnePolicy()
+
+    agent = build_agent(
+        llm,
+        cwd=tmp_path,
+        config_dir=tmp_path / "conf",
+        home=tmp_path / "home",
+        system_one_binding=system_one,
+        use_system_one=True,
+        system_one_policy=policy,
+    )
+
+    assert agent.bindings.system_one is system_one
+    assert agent.use_system_one is True
+    assert agent.system_one_policy is policy

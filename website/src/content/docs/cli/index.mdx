@@ -303,9 +303,10 @@ the endpoint and protocol it used to make the cause obvious.
 ## System One and Tool Selection
 
 A System One decision model is configured through `CLIVER_SYSTEM_ONE_*` variables, and
-`CLIVER_SELECTOR=on` turns on decision-model ranking of tools and skills. Both are disabled by
-default; selection also requires a configured System One model. The variables and tuning knobs
-are documented under [System One](../core-concepts/system-one/#configuration-in-the-cli).
+`CLIVER_SELECTOR=on` turns on automatic decision-model routing of MCP servers, tools, and
+skills through `AgentCore`'s `SystemOnePolicy` pipeline. Both are disabled by default; decisions
+also require a configured System One model. The variables and tuning knobs are documented under
+[System One](../core-concepts/system-one/#configuration-in-the-cli).
 
 ## Config Directory
 

@@ -20,6 +20,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iterations, model attempts, advertised tools/skills, tool-call statuses and short previews,
   skill activation/narrowing, `usage_total`, timing, and run status. Existing events and the
   raw diagnostic trace remain unchanged.
+- **`cliver-core`: automatic System One decisions in `AgentCore`** — `AgentCore(...,
+  use_system_one=True, system_one_policy=SystemOnePolicy())` routes a run through MCP server
+  selection, tool filtering, and skill selection whenever `bindings.system_one` is configured.
+  Auto mode skips a stage unless its candidates exceed the stage threshold (defaults: 3 MCP
+  servers, 10 tools, 5 skills), is fail-open per stage, preserves original order and hard
+  constraints (`mcp_servers`, `tool_filter`, pinned skill allowlists; skill-control tools
+  always survive), and lets explicit `candidate_selector` / `tool_selector` / `skill_selector`
+  keep ownership of their surface. Added `MCPClient.get_tools_by_server()` and recorded each
+  stage in `AgentRunTrace.decisions`. The existing `SystemOneSelector` keeps its public API and
+  conservative defaults.
+- **`cliver`: System One selector opt-in uses the core decision pipeline** — `CLIVER_SELECTOR=on`
+  now enables the thresholded core policy (MCP servers, tools, and skills; defaults 3 / 10 / 5)
+  and reads `CLIVER_SELECTOR_MIN_SERVERS` / `CLIVER_SELECTOR_TOP_K_SERVERS` in addition to the
+  existing `CLIVER_SELECTOR_*` knobs; `config.json`'s `selector` section accepts `min_servers`
+  and `top_k_servers`.
 
 ## [0.3.6] - 2026-12-20
 

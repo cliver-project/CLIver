@@ -16,7 +16,7 @@ import itertools
 import logging
 import math
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence, TypeVar
 
@@ -86,10 +86,17 @@ from cliver_core.structured import (
     protocol_options,
     schema_instruction,
 )
-from cliver_core.system_one import Question, SystemOneResult
+from cliver_core.system_one import (
+    Question,
+    SystemOneDecision,
+    SystemOnePolicy,
+    SystemOneResult,
+    SystemOneRouter,
+)
 from cliver_core.timeouts import timeout_after
 from cliver_core.tool import CLIverTool, ToolRegistry
 from cliver_core.trace import (
+    AgentDecisionTrace,
     AgentIterationTrace,
     AgentModelAttemptTrace,
     RunTraceRecorder,
@@ -159,6 +166,7 @@ class _PreparedRun:
     parallel_tool_calls: bool
     tool_timeout: float | None
     skill_state: SkillRunState | None
+    decisions: list[AgentDecisionTrace] = field(default_factory=list)
 
 
 @dataclass
@@ -234,6 +242,8 @@ class AgentCore:
         skill_summary_limit: int = 10,
         tool_selector: ToolSelector | None = None,
         candidate_selector: CandidateSelector | None = None,
+        use_system_one: bool = False,
+        system_one_policy: SystemOnePolicy | None = None,
         permission_callback: PermissionCallback | None = None,
         execution_policy: ExecutionPolicy | None = None,
         safety_overrides: dict[str, ToolCategory] | None = None,
@@ -274,6 +284,12 @@ class AgentCore:
         # (``candidate_selector``) for the current query (sync or async).
         self.tool_selector = tool_selector
         self.candidate_selector = candidate_selector
+        if system_one_policy is not None and not use_system_one:
+            raise ValueError("system_one_policy requires use_system_one=True")
+        if system_one_policy is not None and not isinstance(system_one_policy, SystemOnePolicy):
+            raise TypeError("system_one_policy must be a SystemOnePolicy")
+        self.use_system_one = bool(use_system_one)
+        self.system_one_policy = system_one_policy or SystemOnePolicy()
         # Permission axis: ASK-category tools consult ``permission_callback``
         # (allow/deny) before running; SAFE tools skip it.  Categories come
         # from ``safety_overrides`` first, then each tool's ``safety`` flag.
@@ -464,6 +480,7 @@ class AgentCore:
             tool_timeout=tool_timeout,
             skill_dispatch=skill_dispatch,
         )
+        decision_kwargs = {"decisions": prepared.decisions} if prepared.decisions else {}
         return await self._run_loop(
             prepared.messages,
             prepared.tools,
@@ -476,6 +493,7 @@ class AgentCore:
             context_compactor=context_compactor,
             run_id=run_id,
             **_on_event_kwargs(on_event),
+            **decision_kwargs,
         )
 
     async def stream(
@@ -611,6 +629,7 @@ class AgentCore:
             tool_timeout=tool_timeout,
             skill_dispatch=skill_dispatch,
         )
+        decision_kwargs = {"decisions": prepared.decisions} if prepared.decisions else {}
         iterator = self._run_stream_loop(
             prepared.messages,
             prepared.tools,
@@ -623,6 +642,7 @@ class AgentCore:
             context_compactor=context_compactor,
             run_id=run_id,
             **_on_event_kwargs(on_event),
+            **decision_kwargs,
         )
         try:
             async for chunk in iterator:
@@ -1511,9 +1531,41 @@ class AgentCore:
         skill_state = self._skill_run_state(skill_dispatch)
         if self.mcp_client:
             await self.mcp_client.start()
-        pool, candidate_skills = await self._candidate_pool(extra_tools, mcp_servers, skill_state, user_input)
-        all_tools = await self._finalize_tools(pool, tool_filter, skill_state, user_input)
-        catalog = await self._skill_catalog_text(skill_state, user_input, candidate_skills)
+        router = self._system_one_router()
+        decisions: list[AgentDecisionTrace] = []
+        mcp_tools: list[CLIverTool] | None = None
+        if router is not None and self.mcp_client is not None:
+            groups = await self.mcp_client.get_tools_by_server(servers=mcp_servers)
+            eligible = {
+                name: [tool for tool in tools if tool_filter is None or tool_filter(tool)]
+                for name, tools in groups.items()
+            }
+            eligible = {name: tools for name, tools in eligible.items() if tools}
+            decision = await router.select_mcp_servers(eligible, user_input)
+            decisions.append(self._decision_record("mcp_servers", decision, list(decision.selected)))
+            mcp_tools = [tool for name in decision.selected for tool in eligible[name]]
+        pool, candidate_skills = await self._candidate_pool(
+            extra_tools,
+            mcp_servers,
+            skill_state,
+            user_input,
+            mcp_tools=mcp_tools,
+        )
+        all_tools = await self._finalize_tools(
+            pool,
+            tool_filter,
+            skill_state,
+            user_input,
+            router=router,
+            decisions=decisions,
+        )
+        catalog = await self._skill_catalog_text(
+            skill_state,
+            user_input,
+            candidate_skills,
+            router=router,
+            decisions=decisions,
+        )
         if catalog:
             system_prompt = "\n\n".join(part for part in (system_prompt, catalog) if part)
         messages = self._build_messages(user_input, system_prompt, conversation, media)
@@ -1526,6 +1578,7 @@ class AgentCore:
             parallel_tool_calls=effective_parallel,
             tool_timeout=effective_timeout,
             skill_state=skill_state,
+            decisions=decisions,
         )
 
     def _effective_run_timeout(self, run_timeout: float | None | _Unset) -> float | None:
@@ -1603,6 +1656,7 @@ class AgentCore:
         context_compactor: ContextCompactor | None = None,
         on_event: EventHandler | None = None,
         run_id: str | None = None,
+        decisions: list[AgentDecisionTrace] | None = None,
     ) -> CLIverResponse:
         consecutive_errors = 0
         consecutive_denials = 0
@@ -1616,7 +1670,7 @@ class AgentCore:
 
         # One tool-state object per run, shared across every tool batch.
         run_state = ToolRunState()
-        recorder = RunTraceRecorder(run_id)
+        recorder = RunTraceRecorder(run_id, decisions=decisions)
         # Ordered llm candidates — primary first, then same-purpose fallbacks.
         # ``active`` is sticky for this run: after a switch, later iterations
         # keep using the binding that worked.  Providers are built lazily and
@@ -1792,6 +1846,7 @@ class AgentCore:
         context_compactor: ContextCompactor | None = None,
         on_event: EventHandler | None = None,
         run_id: str | None = None,
+        decisions: list[AgentDecisionTrace] | None = None,
     ) -> AsyncIterator[CLIverMessageChunk]:
         import json
 
@@ -1806,7 +1861,7 @@ class AgentCore:
             total_usage = _merge_usage(total_usage, usage)
 
         run_state = ToolRunState()
-        recorder = RunTraceRecorder(run_id)
+        recorder = RunTraceRecorder(run_id, decisions=decisions)
         # Same sticky same-purpose failover as the non-streaming loop.  A
         # stream may switch bindings only before it has yielded a chunk for
         # this iteration — once bytes reached the consumer, a retry would
@@ -2259,11 +2314,37 @@ class AgentCore:
             return None
         return SkillRunState()
 
+    def _system_one_router(self) -> SystemOneRouter | None:
+        if not self.use_system_one:
+            return None
+        binding = getattr(self.bindings, "system_one", None)
+        if binding is None:
+            logger.debug("use_system_one=True but no system_one binding is configured; auto decisions stay off")
+            return None
+        return SystemOneRouter(binding=binding, policy=self.system_one_policy)
+
+    @staticmethod
+    def _decision_record(
+        stage: str,
+        decision: SystemOneDecision,
+        selected_names: Sequence[str],
+    ) -> AgentDecisionTrace:
+        return AgentDecisionTrace(
+            stage=stage,
+            outcome=decision.outcome,
+            candidate_count=decision.candidate_count,
+            selected=list(selected_names) if decision.outcome == "selected" else [],
+            reason=decision.reason,
+        )
+
     async def _skill_catalog_text(
         self,
         skill_state: SkillRunState | None,
         user_input: str,
         skills: list[Skill] | None = None,
+        *,
+        router: SystemOneRouter | None = None,
+        decisions: list[AgentDecisionTrace] | None = None,
     ) -> str | None:
         """Render the system-prompt skill summary for this call.
 
@@ -2285,6 +2366,21 @@ class AgentCore:
             selected = list(selected)
         elif self.candidate_selector is None:
             selected = sorted(selected, key=lambda skill: skill.name)
+        if router is not None and decisions is not None:
+            if self.skill_selector is not None or self.candidate_selector is not None:
+                owner = "skill_selector" if self.skill_selector is not None else "candidate_selector"
+                decisions.append(
+                    AgentDecisionTrace(
+                        stage="skills",
+                        outcome="skipped",
+                        candidate_count=len(selected),
+                        reason=f"{owner} owns skill selection",
+                    )
+                )
+            else:
+                decision = await router.select_skills(selected, user_input)
+                decisions.append(self._decision_record("skills", decision, [skill.name for skill in decision.selected]))
+                selected = list(decision.selected)
         shown = selected[: self.skill_summary_limit]
         skill_state.advertised = [skill.name for skill in shown]
         return format_skill_catalog(shown, total=len(all_skills))
@@ -2295,6 +2391,8 @@ class AgentCore:
         mcp_servers: list[str] | None,
         skill_state: SkillRunState | None,
         user_input: str,
+        *,
+        mcp_tools: list[CLIverTool] | None = None,
     ) -> tuple[list[CLIverTool], list[Skill]]:
         """Gather the raw candidates and apply the cross-category guardrail.
 
@@ -2302,7 +2400,9 @@ class AgentCore:
         its skill, so the selector receives an empty skill list there.
         """
         tools = list(self.tool_registry.all_tools)
-        if self.mcp_client:
+        if mcp_tools is not None:
+            tools.extend(mcp_tools)
+        elif self.mcp_client:
             tools.extend(await self.mcp_client.get_tools(servers=mcp_servers))
         if extra:
             tools.extend(extra)
@@ -2320,6 +2420,9 @@ class AgentCore:
         tool_filter: Callable[[CLIverTool], bool] | None,
         skill_state: SkillRunState | None,
         user_input: str,
+        *,
+        router: SystemOneRouter | None = None,
+        decisions: list[AgentDecisionTrace] | None = None,
     ) -> list[CLIverTool]:
         """Apply the tool-only guardrail, the per-call filter, and skill tools."""
         tools = list(tools)
@@ -2330,6 +2433,21 @@ class AgentCore:
             tools = list(selected)
         if tool_filter:
             tools = [t for t in tools if tool_filter(t)]
+        if router is not None and decisions is not None:
+            if self.tool_selector is not None or self.candidate_selector is not None:
+                owner = "tool_selector" if self.tool_selector is not None else "candidate_selector"
+                decisions.append(
+                    AgentDecisionTrace(
+                        stage="tools",
+                        outcome="skipped",
+                        candidate_count=len(tools),
+                        reason=f"{owner} owns tool selection",
+                    )
+                )
+            else:
+                decision = await router.select_tools(tools, user_input)
+                decisions.append(self._decision_record("tools", decision, [tool.name for tool in decision.selected]))
+                tools = list(decision.selected)
         # Skill-control tools are infrastructure, appended after the caller's
         # filter so a tool filter can never orphan one from the other.
         if skill_state is not None and self.skill_manager is not None:

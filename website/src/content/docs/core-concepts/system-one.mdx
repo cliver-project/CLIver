@@ -130,11 +130,67 @@ checkpoint; it downloads laya's bundle itself and therefore rejects `cache_dir=`
 `local_files_only=` — use `HF_HUB_CACHE` / `HF_HUB_OFFLINE` instead. `dtype` is rejected (laya
 chooses precision); the token limit is `max_length=` on the provider or `max_len=` per call.
 
-## Selecting Tools and Skills
+## Automatic Decisions in AgentCore
 
-Sending every tool and skill to the main model is expensive and dilutes its attention.
-`SystemOneSelector` asks the decision model which candidates fit the user's request, then
-advertises only the best ones. It is the `candidate_selector` guardrail:
+Sending every tool and skill to the main model is expensive and dilutes its attention. Mount a
+System One binding and turn on `use_system_one` to let `AgentCore` narrow the run automatically:
+
+```python
+from cliver_core import AgentCore, ModelBindings, SystemOnePolicy, presets
+
+bindings = ModelBindings(
+    llm=presets.deepseek(),
+    system_one=presets.bailian_system_one(workspace_id="ws-..."),
+)
+agent = AgentCore(
+    bindings,
+    use_system_one=True,
+    system_one_policy=SystemOnePolicy(),  # optional; defaults 3 servers / 10 tools / 5 skills
+)
+```
+
+The decisions run once per `chat()` / `stream()` / `run_skill()` preparation, in this order:
+
+1. **MCP servers** — when an MCP client is attached, eligible servers are ranked from their
+   name and tool descriptions. `mcp_servers=` remains the hard allowlist; only selected
+   servers' tools continue to the tool stage.
+2. **Tools** — local, extra, and selected MCP tools are ranked after the call's `tool_filter`
+   and a pinned skill's `allowed-tools` have already been applied. Skill-control tools
+   (`FindSkills`, `ActivateSkill`, `ReadSkillFile`) are appended after selection.
+3. **Skills** — the prompt skill catalogue is ranked when skill dispatch is on.
+
+Auto mode is thresholded: a stage calls the decision model only when its candidate count
+exceeds the `min_*` threshold. The defaults are 3 MCP servers, 10 tools, and 5 skills —
+matching the `top_k_*` caps, so small inventories (for example 2 servers, 3 skills, and 5
+tools) skip the model and every candidate passes through unchanged. `SystemOnePolicy` tunes
+each stage:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `min_mcp_servers` / `min_tools` / `min_skills` | `3` / `10` / `5` | Decide when candidates exceed this count |
+| `top_k_mcp_servers` / `top_k_tools` / `top_k_skills` | `3` / `10` / `5` | Maximum selected candidates |
+| `chunk_size` | `20` | Wide-pass candidates per `Choice` question |
+| `shortlist` | `12` | Candidates entering the close read (≤ 15) |
+| `close_read` | `None` | Off for local `laya`, on for HTTP bindings; set explicitly to override |
+| `fit_threshold` | `0.3` | Close-read `Noul` relevance gate |
+| `summary_chars` / `detail_chars` | `120` / `600` | Ranking text bounds |
+| `timeout` | `None` | Per-request timeout; `None` uses the binding default |
+
+The pipeline is **fail-open per stage**: any provider error, timeout, or malformed answer keeps
+that stage's candidates, later stages still run, and results are always a subset of the input
+in the original order. Hard constraints are never widened — `mcp_servers=[]` still means no
+servers, and an excluded tool never returns. An explicit `candidate_selector` skips automatic
+tool and skill selection; `tool_selector` skips auto tools; `skill_selector` skips auto
+skills. A pinned `run_skill` skips skill selection and keeps its allowlist.
+
+Each stage records an `AgentDecisionTrace` entry on `response.trace.decisions` (and the
+streaming terminal chunk's `trace`) with `stage`, `outcome` (`selected`, `skipped`, or
+`fallback`), `candidate_count`, `selected` names, and a reason for skips or fallbacks.
+
+## Manual Selection with `SystemOneSelector`
+
+`SystemOneSelector` remains available as an explicit `candidate_selector` guardrail. Its
+thresholds default to 20, so it stays conservative until you lower them:
 
 ```python
 from cliver_core.system_one.selector import SystemOneSelector
@@ -168,18 +224,19 @@ and stay at most 15, since the close read sends up to 16 questions per request.
 
 The close read sharpens hosted decision models. A local `laya` model ranks more reliably from
 the wide pass — its full-detail `Choice` is noisy and its `Noul` gate saturates near 1.0 — so
-the CLI defaults the close read off for a local System One model and on for HTTP ones; see
-`CLIVER_SELECTOR_CLOSE_READ` below.
+the automatic policy defaults the close read off for a local System One model and on for HTTP
+ones (`SystemOneSelector` defaults `close_read=True`). See `CLIVER_SELECTOR_CLOSE_READ` below.
 
 `select_tools(tools, query)` and `select_skills(skills, query)` are also usable directly as
 `tool_selector` / `skill_selector` — those surfaces skip the activation thresholds.
 
 ## Configuration in the CLI
 
-`cliver` builds the System One binding and the selector from environment variables (usually
-`~/.cliver/.env`). `CLIVER_SYSTEM_ONE_MODEL` can be omitted for the hosted `bailian` and
-`typesafe` providers — both presets pin a default — and is required for `laya` and a custom
-endpoint.
+`cliver` builds the System One binding and the core decision policy from environment variables
+(usually `~/.cliver/.env`). `CLIVER_SELECTOR=on` turns on the automatic pipeline (MCP servers,
+tools, and skills) with thresholds of 3 servers / 10 tools / 5 skills. `CLIVER_SYSTEM_ONE_MODEL`
+can be omitted for the hosted `bailian` and `typesafe` providers — both presets pin a default —
+and is required for `laya` and a custom endpoint.
 
 | Setting | Environment | Values |
 |---|---|---|
@@ -191,14 +248,14 @@ endpoint.
 | Bailian region | `CLIVER_SYSTEM_ONE_REGION` | `cn-beijing` (default), `ap-southeast-1` |
 | laya device / token limit | `CLIVER_SYSTEM_ONE_DEVICE`, `CLIVER_SYSTEM_ONE_MAX_LEN` | `auto` (default) / integer |
 
-Tool selection is opt-in and only runs when a System One model is also configured. The switch
-alone logs a warning and stays off.
+Automatic decisions are opt-in and only run when a System One model is also configured. The
+switch alone logs a warning and stays off.
 
 | Setting | Environment | Default |
 |---|---|---|
-| Enable selection | `CLIVER_SELECTOR` | off |
-| Activation thresholds | `CLIVER_SELECTOR_MIN_TOOLS`, `CLIVER_SELECTOR_MIN_SKILLS` | 20 |
-| Keep at most | `CLIVER_SELECTOR_TOP_K_TOOLS`, `CLIVER_SELECTOR_TOP_K_SKILLS` | 10 / 5 |
+| Enable decisions | `CLIVER_SELECTOR` | off |
+| Activation thresholds | `CLIVER_SELECTOR_MIN_SERVERS`, `CLIVER_SELECTOR_MIN_TOOLS`, `CLIVER_SELECTOR_MIN_SKILLS` | 3 / 10 / 5 |
+| Keep at most | `CLIVER_SELECTOR_TOP_K_SERVERS`, `CLIVER_SELECTOR_TOP_K_TOOLS`, `CLIVER_SELECTOR_TOP_K_SKILLS` | 3 / 10 / 5 |
 | Wide-pass chunk size | `CLIVER_SELECTOR_CHUNK_SIZE` | 20 |
 | Close-read shortlist | `CLIVER_SELECTOR_SHORTLIST` | 12 |
 | Run the close read | `CLIVER_SELECTOR_CLOSE_READ` | on (off for local laya) |

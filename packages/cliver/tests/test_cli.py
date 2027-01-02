@@ -10,7 +10,7 @@ import cliver.cli as cli
 import cliver.media as media
 import pytest
 from cliver.config import CLIConfig, MCPSelection, WebProviderConfig
-from cliver_core import CLIverMessage, ModelBinding, ProviderError
+from cliver_core import CLIverMessage, ModelBinding, ProviderError, SystemOnePolicy
 from cliver_core.media import MediaContent, MediaType
 from cliver_core.provider import CLIverResponse
 
@@ -83,7 +83,7 @@ def patch_agent(monkeypatch, fake: FakeAgent) -> None:
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "build_agent", lambda binding, **kwargs: fake)
 
 
@@ -99,7 +99,7 @@ def test_main_wires_system_one_and_closes_the_local_provider(monkeypatch):
     fake = FakeAgent()
     provider = FakeLocalProvider()
     system_one = SimpleNamespace(provider=provider)
-    selector = object()
+    policy = SystemOnePolicy()
     captured: dict = {}
 
     monkeypatch.setattr(cli, "load_environment", lambda *args, **kwargs: None)
@@ -107,7 +107,7 @@ def test_main_wires_system_one_and_closes_the_local_provider(monkeypatch):
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: system_one)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: selector)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda binding: policy)
 
     def build_agent(binding, **kwargs):
         captured.update(kwargs)
@@ -118,7 +118,9 @@ def test_main_wires_system_one_and_closes_the_local_provider(monkeypatch):
     assert cli.main(["hello", "--yes"]) == 0
 
     assert captured["system_one_binding"] is system_one
-    assert captured["candidate_selector"] is selector
+    assert captured["use_system_one"] is True
+    assert captured["system_one_policy"] is policy
+    assert "candidate_selector" not in captured
     assert provider.closed is True
     assert fake.closed is True
 
@@ -189,7 +191,7 @@ def test_main_passes_the_mcp_client_to_the_agent_and_closes_it(monkeypatch, caps
     )
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
 
     def build_agent(binding, **kwargs):
         captured.update(kwargs)
@@ -315,7 +317,7 @@ def test_main_reports_provider_configuration_errors_before_the_run(monkeypatch, 
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: BrokenBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
     monkeypatch.setattr(cli, "build_agent", lambda binding, **kwargs: built.append(binding))
 
     with pytest.raises(SystemExit) as excinfo:
@@ -366,7 +368,7 @@ def test_main_preflights_a_broken_system_one_binding(monkeypatch, capsys):
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: BrokenSystemOne())
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
 
     def build_agent(binding, **kwargs):
         built.append(binding)
@@ -603,7 +605,7 @@ def test_main_passes_configured_web_tools_to_build_agent(monkeypatch):
     monkeypatch.setattr(cli, "create_mcp_client", lambda config, **kwargs: MCPSelection(client=None))
     monkeypatch.setattr(cli, "llm_binding_from_env", lambda **kwargs: FakeBinding())
     monkeypatch.setattr(cli, "system_one_binding_from_env", lambda: None)
-    monkeypatch.setattr(cli, "selector_from_env", lambda binding: None)
+    monkeypatch.setattr(cli, "system_one_policy_from_env", lambda *args, **kwargs: None)
 
     def build_agent(binding, **kwargs):
         captured.update(kwargs)

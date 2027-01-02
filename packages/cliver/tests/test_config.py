@@ -190,14 +190,24 @@ def test_selector_section_maps_to_the_selector_environment(tmp_path: Path) -> No
     config_dir = tmp_path / "conf"
     write_config(
         config_dir / "config.json",
-        {"selector": {"enabled": True, "min_tools": 30, "close_read": False}},
+        {
+            "selector": {
+                "enabled": True,
+                "min_servers": 2,
+                "min_tools": 30,
+                "top_k_servers": 3,
+                "close_read": False,
+            }
+        },
     )
 
     config = load_config(config_dir=config_dir, cwd=tmp_path / "project", home=tmp_path / "home", env={})
 
     assert config.selector_env == {
         "CLIVER_SELECTOR": "on",
+        "CLIVER_SELECTOR_MIN_SERVERS": "2",
         "CLIVER_SELECTOR_MIN_TOOLS": "30",
+        "CLIVER_SELECTOR_TOP_K_SERVERS": "3",
         "CLIVER_SELECTOR_CLOSE_READ": "off",
     }
 

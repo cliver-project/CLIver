@@ -243,6 +243,22 @@ async def test_get_tools_filters_by_server(stub):
     assert await client.get_tools(servers=[]) == []
 
 
+async def test_get_tools_by_server_groups_and_filters(stub):
+    client = MCPClient({"a": {}, "b": {}})
+    await client.start()
+
+    groups = await client.get_tools_by_server()
+    assert {name: [tool.name for tool in tools] for name, tools in groups.items()} == {
+        "a": ["mcp__a__echo"],
+        "b": ["mcp__b__echo"],
+    }
+    filtered = await client.get_tools_by_server(servers=["b"])
+    assert list(filtered) == ["b"]
+    assert [tool.name for tool in filtered["b"]] == ["mcp__b__echo"]
+    assert await client.get_tools_by_server(servers=["nope"]) == {}
+    assert await client.get_tools_by_server(servers=[]) == {}
+
+
 async def test_add_remove_and_close(stub):
     client = MCPClient({"a": {}})
     await client.start()

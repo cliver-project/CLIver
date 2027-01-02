@@ -103,6 +103,9 @@ became more focused afterward. It is additive: existing events and the raw diagn
   `denied`), duration, error, and a short result preview.
 - `skills`: pinned vs activated, source, allowed tools, activation iteration/tool-call id, and
   bundled files read through `ReadSkillFile`.
+- `decisions`: one `AgentDecisionTrace` per System One stage (`mcp_servers`, `tools`, `skills`)
+  when `use_system_one=True`, with outcome (`selected`, `skipped`, `fallback`), candidate count,
+  selected names, and any skip/fallback reason.
 
 The default trace does not include full prompts, message bodies, or tool schemas; retain the
 raw diagnostic trace when full request/response detail is needed.
@@ -117,6 +120,13 @@ variants return a `MediaJob` whose `result()` resolves when generation finishes.
 
 Calls the bound System One decision model: `state` plus typed `questions` in, probabilities out.
 See [System One](../core-concepts/system-one/).
+
+### Automatic System One decisions
+
+`AgentCore(..., use_system_one=True, system_one_policy=SystemOnePolicy())` narrows MCP servers,
+tools, and skills once per run preparation whenever `bindings.system_one` is configured. Auto
+mode is fail-open per stage and never widens hard constraints. See
+[System One](../core-concepts/system-one/#automatic-decisions-in-agentcore).
 
 ### `await agent.aclose()`
 
